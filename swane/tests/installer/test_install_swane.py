@@ -1201,16 +1201,16 @@ def test_install_miniforge_refuses_fsl_prefix(sh, stub, case):
 # ---------------------------------------------------------------------------
 
 #: The 3D Slicer package list (plus fonts-noto-core for GUI Unicode symbols,
-#: and tcsh and unzip for FreeSurfer), written out here on purpose (not read
-#: back from the script): the installer must install exactly these, in this
-#: order.
+#: xdg-utils for xdg-open, and tcsh and unzip for FreeSurfer), written out here
+#: on purpose (not read back from the script): the installer must install
+#: exactly these, in this order.
 APT_LIST = (
     "libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 "
     "libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 "
     "libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 "
     "libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "
     "libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 "
-    "libpcre2-16-0 libsm6 fonts-noto-core dc bc tcsh unzip"
+    "libpcre2-16-0 libsm6 fonts-noto-core xdg-utils dc bc tcsh unzip"
 )
 #: apt-get waits for the dpkg lock instead of failing at once.
 APT_LOCK = "-o DPkg::Lock::Timeout=300"

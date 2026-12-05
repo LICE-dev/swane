@@ -621,11 +621,11 @@ install_miniforge() {
 
 # Packages the 3D Slicer binaries need (the list of the Windows/Linux test
 # workflow, without the virtual display server), plus fonts-noto-core (provides
-# Unicode symbols such as INFOCHAR on minimal/WSL installs), tcsh
-# (FreeSurfer's recon-all runs /bin/tcsh) and unzip (FreeSurfer's
-# fs_install_mcr unpacks the MATLAB Runtime with it), then libasound2t64 or
-# libasound2 depending on the release.
-APT_PACKAGES="libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libpcre2-16-0 libsm6 fonts-noto-core dc bc tcsh unzip"
+# Unicode symbols such as INFOCHAR on minimal/WSL installs), xdg-utils (provides
+# xdg-open for QDesktopServices.openUrl), tcsh (FreeSurfer's recon-all runs
+# /bin/tcsh) and unzip (FreeSurfer's fs_install_mcr unpacks the MATLAB Runtime
+# with it), then libasound2t64 or libasound2 depending on the release.
+APT_PACKAGES="libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libpcre2-16-0 libsm6 fonts-noto-core xdg-utils dc bc tcsh unzip"
 
 # What to do by hand when the en_US.UTF-8 locale is missing. The installer
 # only runs "locale-gen en_US.UTF-8" and never edits files under /etc: where
