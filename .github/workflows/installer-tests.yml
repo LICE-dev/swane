@@ -53,11 +53,19 @@ jobs:
           python -m pip install -e . pytest
       - name: Installer unit tests
         shell: bash
-        # CONDA_EXE pointing at the runner's conda enables the hook test under
-        # the real "conda activate" (fake prefixes only, nothing is installed).
+        # CONDA_EXE pointing at a real conda enables the hook tests under
+        # "conda activate" (fake prefixes only, nothing is installed). When
+        # the runner has no preinstalled conda (e.g. ubuntu-26.04), install
+        # Miniforge into $RUNNER_TEMP/miniforge just as unit-macos does.
         run: |
           if [ -n "${CONDA:-}" ] && [ -x "$CONDA/bin/conda" ]; then
             export CONDA_EXE="$CONDA/bin/conda"
+          else
+            version=$(sed -n 's/^MINIFORGE_VERSION="\(.*\)"$/\1/p' installer/install_swane.sh)
+            curl -fsSL -o "$RUNNER_TEMP/miniforge.sh" \
+              "https://github.com/conda-forge/miniforge/releases/download/$version/Miniforge3-$version-Linux-$(uname -m).sh"
+            bash "$RUNNER_TEMP/miniforge.sh" -b -p "$RUNNER_TEMP/miniforge"
+            export CONDA_EXE="$RUNNER_TEMP/miniforge/bin/conda"
           fi
           python -m pytest swane/tests/installer -p no:cacheprovider -rfEs
 
@@ -113,7 +121,9 @@ jobs:
             conda: fresh
             login_shell: bash
             scenario: install
-          # existing: the runner's own conda ($CONDA), found through CONDA_EXE.
+          # existing: an already-installed conda ($CONDA when the runner has
+          # one, otherwise Miniforge installed beforehand outside ~/miniforge3),
+          # found through CONDA_EXE.
           - os: ubuntu-latest
             conda: existing
             login_shell: bash
@@ -282,13 +292,25 @@ jobs:
           conda_exe=""
           expected_root="$HOME/miniforge3"
           if [ "$CONDA_MODE" = existing ]; then
-            if [ -z "${CONDA:-}" ] || [ ! -x "$CONDA/bin/conda" ]; then
-              echo "::error::The runner has no conda in \$CONDA (${CONDA:-unset})"
-              exit 1
+            conda_root="${CONDA:-}"
+            if [ -z "$conda_root" ] || [ ! -x "$conda_root/bin/conda" ]; then
+              # Hosted images such as ubuntu-26.04 no longer preinstall conda:
+              # install Miniforge into $RUNNER_TEMP/existing-conda (outside
+              # ~/miniforge3 so discovery still goes through CONDA_EXE).
+              conda_root="$RUNNER_TEMP/existing-conda"
+              version=$(sed -n 's/^MINIFORGE_VERSION="\(.*\)"$/\1/p' installer/install_swane.sh)
+              case "$(uname -s)" in
+                Linux) miniforge_os="Linux" ;;
+                Darwin) miniforge_os="MacOSX" ;;
+                *) echo "::error::Unsupported OS $(uname -s) for Miniforge"; exit 1 ;;
+              esac
+              curl -fsSL -o "$RUNNER_TEMP/miniforge.sh" \
+                "https://github.com/conda-forge/miniforge/releases/download/$version/Miniforge3-$version-$miniforge_os-$(uname -m).sh"
+              bash "$RUNNER_TEMP/miniforge.sh" -b -p "$conda_root"
             fi
-            "$CONDA/bin/conda" --version
-            conda_exe="$CONDA/bin/conda"
-            expected_root="$CONDA"
+            "$conda_root/bin/conda" --version
+            conda_exe="$conda_root/bin/conda"
+            expected_root="$conda_root"
           fi
           {
             echo "PATH=$new_path"

@@ -1200,15 +1200,17 @@ def test_install_miniforge_refuses_fsl_prefix(sh, stub, case):
 # Linux system packages and locale
 # ---------------------------------------------------------------------------
 
-#: The 3D Slicer package list (plus tcsh and unzip for FreeSurfer), written
-#: out here on purpose (not read back from the script): the installer must
-#: install exactly these, in this order.
+#: The 3D Slicer package list (plus fonts-noto-core for GUI Unicode symbols,
+#: xdg-utils for xdg-open, and tcsh and unzip for FreeSurfer), written out here
+#: on purpose (not read back from the script): the installer must install
+#: exactly these, in this order.
 APT_LIST = (
     "libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 "
     "libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 "
     "libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 "
     "libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "
-    "libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 dc bc tcsh unzip"
+    "libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 "
+    "libpcre2-16-0 libsm6 fonts-noto-core xdg-utils dc bc tcsh unzip"
 )
 #: apt-get waits for the dpkg lock instead of failing at once.
 APT_LOCK = "-o DPkg::Lock::Timeout=300"
@@ -4110,6 +4112,7 @@ class LauncherWorld:
             'echo "launcher=$SWANE_LAUNCHER"\n'
             'echo "nousersite=${PYTHONNOUSERSITE-unset}"\n'
             'echo "qpa=${QT_QPA_PLATFORM-unset}"\n'
+            'echo "gallium=${GALLIUM_DRIVER-unset}"\n'
             'echo "args=$*"',
         )
         self.launcher = sh.home / ".local" / "bin" / "swane"
@@ -4117,8 +4120,8 @@ class LauncherWorld:
         self.desktop = data / "applications" / "swane.desktop"
         self.menu_script = data / "swane" / "swane-launcher.sh"
 
-    def write(self):
-        result = self.sh("write_launcher", self.root, self.prefix)
+    def write(self, env=None):
+        result = self.sh("write_launcher", self.root, self.prefix, env=env)
         assert result.returncode == 0, result.stderr
         return result
 
@@ -4145,6 +4148,8 @@ def test_launcher_activates_and_execs(sh):
         "nousersite=1",
         # Qt through xcb on Linux.
         "qpa=xcb",
+        # Non-WSL Linux leaves GALLIUM_DRIVER untouched.
+        "gallium=unset",
         "args=a b",
     ]
     assert world.log.read_text() == "activate %s\n" % world.prefix
@@ -4173,6 +4178,31 @@ def test_launcher_qt_platform_only_on_linux_and_only_when_unset(
     result = world.run(env={"QT_QPA_PLATFORM": given})
     assert result.returncode == 0, result.stderr
     assert "qpa=%s" % seen in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize(
+    "system, dxg_device, given, expect_block, seen",
+    [
+        ("Linux", None, None, False, "unset"),
+        ("Linux", None, "llvmpipe", False, "llvmpipe"),
+        ("Linux", "/dev/null", None, True, "d3d12"),
+        ("Linux", "/dev/null", "", True, "d3d12"),
+        ("Linux", "/dev/null", "llvmpipe", True, "llvmpipe"),
+        ("Darwin", "/dev/null", None, False, "unset"),
+    ],
+)
+def test_launcher_gallium_driver_only_on_wsl_and_only_when_unset(
+    sh, system, dxg_device, given, expect_block, seen
+):
+    """GALLIUM_DRIVER=d3d12 is added only on WSL2 (/dev/dxg); user value wins."""
+    world = LauncherWorld(sh, system=system)
+    world.write(env={"SWANE_DXG_DEVICE": dxg_device} if dxg_device else None)
+    text = world.launcher.read_text()
+    assert ("GALLIUM_DRIVER" in text) is expect_block
+    assert subprocess.run([BASH, "-n", str(world.launcher)]).returncode == 0
+    result = world.run(env={"GALLIUM_DRIVER": given})
+    assert result.returncode == 0, result.stderr
+    assert "gallium=%s" % seen in result.stdout.splitlines()
 
 
 def test_launcher_pins_root_and_prefix_on_single_lines(sh):
