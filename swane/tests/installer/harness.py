@@ -220,6 +220,7 @@ class Runner:
             "SWANE_TTY": str(self.tty_path),
             "SWANE_SYSTEM_CONDA_ROOTS": str(self.tmp / "no-system-conda"),
             "SWANE_SYSTEM_FSL_DIRS": str(self.tmp / "no-system-fsl"),
+            "SWANE_DXG_DEVICE": str(self.tmp / "no-dxg-device"),
             # The stub path: missing (no sysctl) until a test stubs it.
             "SWANE_SYSCTL": str(self.stubs.dir / "sysctl"),
         }

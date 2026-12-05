@@ -58,6 +58,10 @@ SWANE_INSTALL_DIR="${SWANE_INSTALL_DIR:-}"
 # overridable so tests never see the machine's real conda).
 SWANE_SYSTEM_CONDA_ROOTS="${SWANE_SYSTEM_CONDA_ROOTS-/opt/conda}"
 
+# WSL2 DirectX paravirtualization device probed when writing the launcher
+# (overridable so tests never see the host's /dev/dxg).
+SWANE_DXG_DEVICE="${SWANE_DXG_DEVICE-/dev/dxg}"
+
 # Terminal the prompts read from. Under "curl ... | bash" stdin is the script
 # itself, so prompts must never read stdin. Overridable for tests.
 SWANE_TTY="${SWANE_TTY:-/dev/tty}"
@@ -616,11 +620,12 @@ install_miniforge() {
 # ---------------------------------------------------------------------------
 
 # Packages the 3D Slicer binaries need (the list of the Windows/Linux test
-# workflow, without the virtual display server), plus tcsh (FreeSurfer's
-# recon-all runs /bin/tcsh) and unzip (FreeSurfer's fs_install_mcr unpacks
-# the MATLAB Runtime with it), then libasound2t64 or libasound2 depending on
-# the release.
-APT_PACKAGES="libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 dc bc tcsh unzip"
+# workflow, without the virtual display server), plus fonts-noto-core (provides
+# Unicode symbols such as INFOCHAR on minimal/WSL installs), tcsh
+# (FreeSurfer's recon-all runs /bin/tcsh) and unzip (FreeSurfer's
+# fs_install_mcr unpacks the MATLAB Runtime with it), then libasound2t64 or
+# libasound2 depending on the release.
+APT_PACKAGES="libegl1 libgl1 libopengl0 libgl1-mesa-dev libglu1-mesa libpulse0 libpulse-mainloop-glib0 libnss3 libx11-xcb1 libxdamage1 libxss1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libpcre2-16-0 libsm6 fonts-noto-core dc bc tcsh unzip"
 
 # What to do by hand when the en_US.UTF-8 locale is missing. The installer
 # only runs "locale-gen en_US.UTF-8" and never edits files under /etc: where
@@ -634,6 +639,12 @@ is_linux() {
 
 is_macos() {
     [ "$(uname -s)" = "Darwin" ]
+}
+
+# is_wsl_gpu: return 0 on Linux when WSL2's /dev/dxg character device is
+# present (overridable via SWANE_DXG_DEVICE for tests).
+is_wsl_gpu() {
+    is_linux && [ -n "$SWANE_DXG_DEVICE" ] && [ -c "$SWANE_DXG_DEVICE" ]
 }
 
 # is_root: return 0 if the effective user is root ("id -u" prints 0; a
@@ -1892,16 +1903,21 @@ backup_foreign_launcher() {
 # name) with ROOT's conda and execs SWANe. When swane-env is gone it removes
 # the Linux menu entry and itself instead. The pinned assignments are one
 # single-quoted line each, so CI can read them back. On Linux it also sets
-# QT_QPA_PLATFORM=xcb (Qt through X11, or XWayland in a Wayland session) for
-# SWANe and what it starts, unless the user set QT_QPA_PLATFORM: a value of
-# the user's always wins, and no shell startup file is touched for it.
+# QT_QPA_PLATFORM=xcb (Qt through X11, or XWayland in a Wayland session) and,
+# on WSL2 with /dev/dxg, GALLIUM_DRIVER=d3d12 (Mesa Direct3D 12 acceleration,
+# avoiding llvmpipe software rendering in WSLg), each unless already set by
+# the user: a value of the user's always wins, and no shell startup file is
+# touched for either.
 # An existing ~/.local/bin/swane the installer did not write (no
 # SWANE_LAUNCHER_MARKER line, e.g. left by "pip install --user swane", or a
 # symlink) is first moved aside by backup_foreign_launcher, with a warning.
 write_launcher() {
-    local root="$1" env_prefix="$2" bin_dir dest tmp qt_platform=0
+    local root="$1" env_prefix="$2" bin_dir dest tmp qt_platform=0 wsl_d3d12=0
     if is_linux; then
         qt_platform=1
+        if is_wsl_gpu; then
+            wsl_d3d12=1
+        fi
     fi
     case "$root$env_prefix" in
         *"
@@ -1941,6 +1957,15 @@ LAUNCHER
 # chose a platform.
 if [ -z "${QT_QPA_PLATFORM:-}" ]; then
     export QT_QPA_PLATFORM=xcb
+fi
+LAUNCHER
+        fi
+        if [ "$wsl_d3d12" = 1 ]; then
+            cat <<'LAUNCHER'
+# WSL2: Mesa's Direct3D 12 driver unless the user chose a driver (avoids
+# falling back to llvmpipe software rendering in WSLg).
+if [ -z "${GALLIUM_DRIVER:-}" ]; then
+    export GALLIUM_DRIVER=d3d12
 fi
 LAUNCHER
         fi
