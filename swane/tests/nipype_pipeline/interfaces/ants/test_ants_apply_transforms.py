@@ -230,11 +230,13 @@ class TestAntsApplyTransformsRealRun:
         # so this real registration flips pass/fail run to run unless pinned
         # deterministic for the duration of this test. seed_value=123 is
         # antspyx's own default and was confirmed to clear the corr>0.9 bar.
-        previous_deterministic = ants.config._deterministic
-        previous_seed = ants.config._random_seed
+        config = getattr(ants, "config", None)
+        previous_deterministic = config._deterministic if config is not None else None
+        previous_seed = config._random_seed if config is not None else None
         threads_var = "ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"
         previous_threads = os.environ.get(threads_var)
-        ants.config.set_ants_deterministic(True, seed_value=123)
+        if config is not None:
+            config.set_ants_deterministic(True, seed_value=123)
         try:
             fixed_data = np.zeros((24, 24, 24), dtype=np.float32)
             fixed_data[6:18, 6:18, 6:18] = 1.0
@@ -261,9 +263,10 @@ class TestAntsApplyTransformsRealRun:
             back = nib.load(apply_node._list_outputs()["out_file"]).get_fdata()
             assert np.corrcoef(back.ravel(), moving_data.ravel())[0, 1] > 0.9
         finally:
-            ants.config.set_ants_deterministic(
-                previous_deterministic, seed_value=previous_seed
-            )
+            if config is not None:
+                config.set_ants_deterministic(
+                    previous_deterministic, seed_value=previous_seed
+                )
             if previous_threads is None:
                 os.environ.pop(threads_var, None)
             else:

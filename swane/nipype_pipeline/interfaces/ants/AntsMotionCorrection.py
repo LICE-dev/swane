@@ -10,7 +10,11 @@ from nipype.interfaces.base import (
     traits,
 )
 
-from swane.nipype_pipeline.interfaces.ants import DEFAULT_RANDOM_SEED
+from swane.nipype_pipeline.interfaces.ants import (
+    DEFAULT_RANDOM_SEED,
+    ants_random_seed,
+    ants_registration_seed_kwargs,
+)
 
 
 # -*- DISCLAIMER: this class extends a Nipype class (nipype.interfaces.base.BaseInterfaceInputSpec)  -*-
@@ -54,10 +58,6 @@ def _motion_correct(in_file, out_dir, random_seed):
     except Exception:
         pass
 
-    # ants.registration passes this module setting as --random-seed to
-    # antsRegistration; it lives only in this child process.
-    ants.config._random_seed = int(random_seed)
-
     # Determine fixed volume (middle volume)
     img_nib = nib.load(in_file)
     mid = int(img_nib.shape[3] / 2)
@@ -69,14 +69,17 @@ def _motion_correct(in_file, out_dir, random_seed):
     # under a mktemp() prefix in the system temp dir, where nothing removes them.
     # They go in a folder of the node instead, removed once the parameters are
     # read.
+    mc_kwargs = ants_registration_seed_kwargs(ants, random_seed)
     with tempfile.TemporaryDirectory(dir=out_dir, prefix="mc_tx_") as tx_dir:
         # Run ANTs motion correction
-        res = ants.motion_correction(
-            img,
-            fixed=fixed,
-            type_of_transform="Rigid",
-            outprefix=os.path.join(tx_dir, "vol"),
-        )
+        with ants_random_seed(random_seed):
+            res = ants.motion_correction(
+                img,
+                fixed=fixed,
+                type_of_transform="Rigid",
+                outprefix=os.path.join(tx_dir, "vol"),
+                **mc_kwargs,
+            )
 
         # Save motion corrected image
         out_file = os.path.join(out_dir, "mc.nii.gz")

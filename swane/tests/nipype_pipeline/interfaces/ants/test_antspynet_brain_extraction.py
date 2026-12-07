@@ -307,6 +307,8 @@ def test_non_positive_num_threads_does_not_export_zero(tmp_path, fake_antspynet)
 
 @pytest.mark.parametrize("seed", [None, 99])
 def test_random_seed_is_set_then_restored(tmp_path, fake_antspynet, monkeypatch, seed):
+    if not hasattr(ants, "config"):
+        pytest.skip("ants.config requires antspyx >= 0.6.2")
     monkeypatch.setattr(ants.config, "_random_seed", None)
     seen = {}
     real_be = sys.modules["antspynet"].brain_extraction
@@ -366,7 +368,25 @@ def _check_global_random_state_is_left_untouched(tmp_path):
     assert numpy_state[2:] == expected_numpy[2:]
 
 
+def test_runs_when_ants_config_is_absent(tmp_path, fake_antspynet, monkeypatch):
+    """antspyx 0.6.1 (pinned on Intel macOS) has no ``ants.config`` module."""
+    monkeypatch.delattr(ants, "config", raising=False)
+
+    in_file = _write_image(str(tmp_path / "in.nii.gz"))
+    node = AntsPyNetBrainExtraction()
+    node.inputs.in_file = in_file
+    node.inputs.modality = "t1"
+    node.inputs.out_file = str(tmp_path / "brain.nii.gz")
+    node.inputs.mask_file = str(tmp_path / "mask.nii.gz")
+    node.run()
+
+    assert os.path.exists(node._list_outputs()["out_file"])
+    assert os.path.exists(node._list_outputs()["mask_file"])
+
+
 def test_failed_antspynet_import_keeps_the_process_seed(tmp_path, monkeypatch):
+    if not hasattr(ants, "config"):
+        pytest.skip("ants.config requires antspyx >= 0.6.2")
     monkeypatch.setattr(ants.config, "_random_seed", 42)
     monkeypatch.setitem(sys.modules, "antspynet", None)  # import raises
 

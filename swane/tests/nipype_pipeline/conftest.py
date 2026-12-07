@@ -34,10 +34,11 @@ def dense_ants_affine(monkeypatch):
     """
     import ants
 
-    monkeypatch.setattr(ants.config, "_deterministic", ants.config._deterministic)
-    monkeypatch.setattr(ants.config, "_random_seed", ants.config._random_seed)
     monkeypatch.setenv("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", "1")
-    ants.config.set_ants_deterministic(True, seed_value=123)
+    if hasattr(ants, "config"):
+        monkeypatch.setattr(ants.config, "_deterministic", ants.config._deterministic)
+        monkeypatch.setattr(ants.config, "_random_seed", ants.config._random_seed)
+        ants.config.set_ants_deterministic(True, seed_value=123)
     real_registration = ants.registration
 
     def dense_registration(*args, **kwargs):
