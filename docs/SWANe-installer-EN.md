@@ -26,6 +26,7 @@ Before changing anything the installer asks two questions:
 Then, depending on your system:
 
 - **FSL (optional)**: the installer shows the link to the FSL license (free for non-commercial use only) and installs FSL only if you type `yes`.
+  > **Intel Mac users:** `ANTs (antspyx)` cannot currently be used for registrations on Intel Macs (`x86_64`). Install FSL here and, once SWANe is running, set **Registration engine** to **FSL (FLIRT/FNIRT)** under **Preferences → Processing engines**.
 - **Ubuntu system packages**: on Linux with `apt`, it asks once for `sudo` to install the packages needed by 3D Slicer, `tcsh`, `unzip` and the `en_US.UTF-8` locale.
   If you answer no, nothing runs with `sudo` and the final summary lists the commands to run yourself.
 
