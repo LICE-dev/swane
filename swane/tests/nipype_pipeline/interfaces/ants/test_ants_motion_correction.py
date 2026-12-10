@@ -195,6 +195,73 @@ def test_motion_correct_falls_back_when_ants_config_is_absent(
     assert np.loadtxt(out_dir / "motion.par").shape == (2, 6)
 
 
+def test_seed_kwargs_inspect_the_function_that_receives_them():
+    """A seed ``motion_correction`` can neither take nor pass on is left out."""
+    from types import SimpleNamespace
+
+    from swane.nipype_pipeline.interfaces.ants import ants_registration_seed_kwargs
+
+    def registration(fixed, moving, random_seed=None, **kwargs):
+        pass
+
+    def no_kwargs(image, fixed=None):
+        pass
+
+    def explicit_seed(image, fixed=None, random_seed=None):
+        pass
+
+    def seed_kwargs(motion_correction):
+        fake_ants = SimpleNamespace(
+            registration=registration, motion_correction=motion_correction
+        )
+        return ants_registration_seed_kwargs(fake_ants, 99, "motion_correction")
+
+    assert seed_kwargs(no_kwargs) == {}
+    assert seed_kwargs(explicit_seed) == {"random_seed": 99}
+
+
+@pytest.mark.heavy
+def test_real_antspyx_without_config_forwards_the_seed(tmp_path, monkeypatch):
+    """The real antspyx 0.6.1 functions take the seed as a keyword argument.
+
+    The other fallback tests only use stand-in functions.
+    """
+    import inspect
+
+    import ants
+
+    from swane.nipype_pipeline.interfaces.ants import ants_registration_seed_kwargs
+
+    if hasattr(ants, "config"):
+        pytest.skip("antspyx >= 0.6.2 is seeded through ants.config")
+
+    assert "random_seed" in inspect.signature(ants.registration).parameters
+    for function_name in ("registration", "motion_correction"):
+        assert ants_registration_seed_kwargs(ants, 99, function_name) == {
+            "random_seed": 99
+        }
+
+    # motion_correction looks registration up in its own module.
+    seeds = []
+    real_registration = ants.registration
+
+    def _spy(*args, **kwargs):
+        seeds.append(kwargs.get("random_seed"))
+        return real_registration(*args, **kwargs)
+
+    monkeypatch.setitem(ants.motion_correction.__globals__, "registration", _spy)
+    in_file = _synthetic_moving_series(tmp_path / "func.nii.gz", n=16, n_vols=2)
+    img = ants.image_read(in_file)
+    ants.motion_correction(
+        img,
+        fixed=img.ndimage_to_list()[1],
+        type_of_transform="Rigid",
+        outprefix=str(tmp_path / "vol"),
+        **ants_registration_seed_kwargs(ants, 99, "motion_correction"),
+    )
+    assert seeds == [99, 99]
+
+
 def test_nilearn_preproc_motion_correct_node_uses_one_core():
     """The single-threaded registration is accounted as one core."""
     from swane.config.config_enums import FmriEngine, SliceTiming

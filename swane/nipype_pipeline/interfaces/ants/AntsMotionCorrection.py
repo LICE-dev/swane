@@ -69,7 +69,7 @@ def _motion_correct(in_file, out_dir, random_seed):
     # under a mktemp() prefix in the system temp dir, where nothing removes them.
     # They go in a folder of the node instead, removed once the parameters are
     # read.
-    mc_kwargs = ants_registration_seed_kwargs(ants, random_seed)
+    mc_kwargs = ants_registration_seed_kwargs(ants, random_seed, "motion_correction")
     with tempfile.TemporaryDirectory(dir=out_dir, prefix="mc_tx_") as tx_dir:
         # Run ANTs motion correction
         with ants_random_seed(random_seed):

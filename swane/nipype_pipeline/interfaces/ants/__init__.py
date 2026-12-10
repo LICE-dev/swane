@@ -62,18 +62,32 @@ def _get_ants_config(ants_module):
     return getattr(ants_module, "config", None)
 
 
-def ants_registration_seed_kwargs(ants_module, seed):
+def ants_registration_seed_kwargs(ants_module, seed, function_name="registration"):
     """Return keyword arguments to forward ``seed`` when ``ants.config`` is absent.
 
     In antspyx >= 0.6.2, ``ants.registration`` reads ``ants.config._random_seed``
     via :func:`ants_random_seed`, so no keyword argument is needed. In older
     releases (such as 0.6.1, pinned on Intel macOS) ``ants.config`` does not
     exist and ``ants.registration`` accepts ``random_seed`` directly.
+
+    ``function_name`` is the ``ants`` function the keyword arguments are for. One
+    that only takes ``**kwargs`` (``ants.motion_correction``) hands them to
+    ``ants.registration``, so that function must accept the seed as well.
+
+    Accepted behavior: when the seed cannot be forwarded (no ``ants.config`` and
+    no ``random_seed`` parameter) the registration runs unseeded, without an
+    error or a warning. A missing seed only costs run-to-run reproducibility, so
+    it must not stop the node.
     """
     if _get_ants_config(ants_module) is not None:
         return {}
     try:
-        params = inspect.signature(ants_module.registration).parameters
+        function = getattr(ants_module, function_name)
+        params = inspect.signature(function).parameters
+        if "random_seed" not in params and any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        ):
+            params = inspect.signature(ants_module.registration).parameters
     except (TypeError, ValueError):
         return {}
     if "random_seed" in params:

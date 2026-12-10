@@ -4,6 +4,8 @@ These build tiny synthetic NIfTI volumes and plain text files on the fly, so
 node interfaces can be exercised without any real neuroimaging data.
 """
 
+import inspect
+
 import numpy as np
 import nibabel as nib
 import pytest
@@ -40,10 +42,21 @@ def dense_ants_affine(monkeypatch):
         monkeypatch.setattr(ants.config, "_random_seed", ants.config._random_seed)
         ants.config.set_ants_deterministic(True, seed_value=123)
     real_registration = ants.registration
+    # antspyx 0.6.1 (Intel macOS) has no ants.config: seed each call instead.
+    # The wrapper below hides the real signature, so the nodes cannot do it.
+    seed_kwargs = {}
+    if (
+        not hasattr(ants, "config")
+        and "random_seed" in inspect.signature(real_registration).parameters
+    ):
+        seed_kwargs["random_seed"] = 123
 
     def dense_registration(*args, **kwargs):
         kwargs.update(
-            aff_metric="meansquares", aff_sampling=32, aff_random_sampling_rate=1.0
+            aff_metric="meansquares",
+            aff_sampling=32,
+            aff_random_sampling_rate=1.0,
+            **seed_kwargs,
         )
         return real_registration(*args, **kwargs)
 
