@@ -126,14 +126,140 @@ def test_ants_motion_correction_leaves_process_state_unchanged(tmp_path, monkeyp
 
     monkeypatch.setenv("ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS", "7")
     monkeypatch.delenv("ANTS_RANDOM_SEED", raising=False)
-    seed_before = ants.config._random_seed
+    seed_before = ants.config._random_seed if hasattr(ants, "config") else None
     in_file = _synthetic_moving_series(tmp_path / "func.nii.gz", n=16, n_vols=2)
 
     _run_in(tmp_path, "run", in_file)
 
     assert os.environ["ITK_GLOBAL_DEFAULT_NUMBER_OF_THREADS"] == "7"
     assert "ANTS_RANDOM_SEED" not in os.environ
-    assert ants.config._random_seed == seed_before
+    if hasattr(ants, "config"):
+        assert ants.config._random_seed == seed_before
+
+
+@pytest.mark.parametrize("accepts_random_seed", [True, False])
+def test_motion_correct_falls_back_when_ants_config_is_absent(
+    tmp_path, monkeypatch, accepts_random_seed
+):
+    """antspyx 0.6.1 (pinned on Intel macOS) has no ``ants.config`` module."""
+    import ants
+    from swane.nipype_pipeline.interfaces.ants.AntsMotionCorrection import (
+        _motion_correct,
+    )
+
+    in_file = _synthetic_moving_series(tmp_path / "func.nii.gz", n=8, n_vols=2)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    captured = {}
+
+    monkeypatch.delattr(ants, "config", raising=False)
+    if accepts_random_seed:
+
+        def _reg_061(
+            fixed, moving, type_of_transform="SyN", random_seed=None, **kwargs
+        ):
+            return {}
+
+        monkeypatch.setattr(ants, "registration", _reg_061)
+    else:
+
+        def _reg_no_seed(fixed, moving, type_of_transform="SyN", **kwargs):
+            return {}
+
+        monkeypatch.setattr(ants, "registration", _reg_no_seed)
+
+    def _fake_mc(image, fixed=None, type_of_transform="Rigid", outprefix="", **kwargs):
+        captured["kwargs"] = dict(kwargs)
+        mat_path = outprefix + "_0.mat"
+        with open(mat_path, "w") as handle:
+            handle.write("fake")
+        return {
+            "motion_corrected": image,
+            "motion_parameters": [[mat_path], [mat_path]],
+        }
+
+    class _FakeTransform:
+        parameters = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.1, 0.2, 0.3]
+
+    monkeypatch.setattr(ants, "motion_correction", _fake_mc)
+    monkeypatch.setattr(ants, "read_transform", lambda path: _FakeTransform())
+    monkeypatch.setattr(ants, "image_write", lambda img, path: open(path, "wb").close())
+
+    _motion_correct(in_file, str(out_dir), 99)
+
+    if accepts_random_seed:
+        assert captured["kwargs"]["random_seed"] == 99
+    else:
+        assert "random_seed" not in captured["kwargs"]
+    assert (out_dir / "mc.nii.gz").exists()
+    assert np.loadtxt(out_dir / "motion.par").shape == (2, 6)
+
+
+def test_seed_kwargs_inspect_the_function_that_receives_them():
+    """A seed ``motion_correction`` can neither take nor pass on is left out."""
+    from types import SimpleNamespace
+
+    from swane.nipype_pipeline.interfaces.ants import ants_registration_seed_kwargs
+
+    def registration(fixed, moving, random_seed=None, **kwargs):
+        pass
+
+    def no_kwargs(image, fixed=None):
+        pass
+
+    def explicit_seed(image, fixed=None, random_seed=None):
+        pass
+
+    def seed_kwargs(motion_correction):
+        fake_ants = SimpleNamespace(
+            registration=registration, motion_correction=motion_correction
+        )
+        return ants_registration_seed_kwargs(fake_ants, 99, "motion_correction")
+
+    assert seed_kwargs(no_kwargs) == {}
+    assert seed_kwargs(explicit_seed) == {"random_seed": 99}
+
+
+@pytest.mark.heavy
+def test_real_antspyx_without_config_forwards_the_seed(tmp_path, monkeypatch):
+    """The real antspyx 0.6.1 functions take the seed as a keyword argument.
+
+    The other fallback tests only use stand-in functions.
+    """
+    import inspect
+
+    import ants
+
+    from swane.nipype_pipeline.interfaces.ants import ants_registration_seed_kwargs
+
+    if hasattr(ants, "config"):
+        pytest.skip("antspyx >= 0.6.2 is seeded through ants.config")
+
+    assert "random_seed" in inspect.signature(ants.registration).parameters
+    for function_name in ("registration", "motion_correction"):
+        assert ants_registration_seed_kwargs(ants, 99, function_name) == {
+            "random_seed": 99
+        }
+
+    # motion_correction looks registration up in its own module.
+    seeds = []
+    real_registration = ants.registration
+
+    def _spy(*args, **kwargs):
+        seeds.append(kwargs.get("random_seed"))
+        return real_registration(*args, **kwargs)
+
+    monkeypatch.setitem(ants.motion_correction.__globals__, "registration", _spy)
+    in_file = _synthetic_moving_series(tmp_path / "func.nii.gz", n=16, n_vols=2)
+    img = ants.image_read(in_file)
+    ants.motion_correction(
+        img,
+        fixed=img.ndimage_to_list()[1],
+        type_of_transform="Rigid",
+        outprefix=str(tmp_path / "vol"),
+        **ants_registration_seed_kwargs(ants, 99, "motion_correction"),
+    )
+    assert seeds == [99, 99]
 
 
 def test_nilearn_preproc_motion_correct_node_uses_one_core():

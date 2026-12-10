@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+import inspect
 import os
 from contextlib import contextmanager
 
@@ -46,32 +47,79 @@ def thread_env(num_threads, variables=(ITK_THREADS_VAR,)):
 
 
 # Fixed seed for the random metric sampling of the ANTs registrations
-# (antsRegistration --random-seed, set through ants.config._random_seed). It
-# must be a non-zero integer: ANTs treats 0 as "no seed" and seeds from the
-# clock. 123 is the default seed of antspyx's own deterministic mode
-# (ants.config). It makes the sampling reproducible; the output is
-# bit-identical run to run only with a single ITK thread, because
-# multithreaded metric sums are accumulated in a non-deterministic order.
+# (antsRegistration --random-seed, set through ants.config._random_seed in
+# antspyx >= 0.6.2 or the random_seed keyword argument in 0.6.1). It must be
+# a non-zero integer: ANTs treats 0 as "no seed" and seeds from the clock.
+# 123 is the default seed of antspyx's own deterministic mode (ants.config). It
+# makes the sampling reproducible; the output is bit-identical run to run only
+# with a single ITK thread, because multithreaded metric sums are accumulated
+# in a non-deterministic order.
 DEFAULT_RANDOM_SEED = 123
+
+
+def _get_ants_config(ants_module):
+    """Return ``ants.config`` when available (antspyx >= 0.6.2), else ``None``."""
+    return getattr(ants_module, "config", None)
+
+
+def ants_registration_seed_kwargs(ants_module, seed, function_name="registration"):
+    """Return keyword arguments to forward ``seed`` when ``ants.config`` is absent.
+
+    In antspyx >= 0.6.2, ``ants.registration`` reads ``ants.config._random_seed``
+    via :func:`ants_random_seed`, so no keyword argument is needed. In older
+    releases (such as 0.6.1, pinned on Intel macOS) ``ants.config`` does not
+    exist and ``ants.registration`` accepts ``random_seed`` directly.
+
+    ``function_name`` is the ``ants`` function the keyword arguments are for. One
+    that only takes ``**kwargs`` (``ants.motion_correction``) hands them to
+    ``ants.registration``, so that function must accept the seed as well.
+
+    Accepted behavior: when the seed cannot be forwarded (no ``ants.config`` and
+    no ``random_seed`` parameter) the registration runs unseeded, without an
+    error or a warning. A missing seed only costs run-to-run reproducibility, so
+    it must not stop the node.
+    """
+    if _get_ants_config(ants_module) is not None:
+        return {}
+    try:
+        function = getattr(ants_module, function_name)
+        params = inspect.signature(function).parameters
+        if "random_seed" not in params and any(
+            param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()
+        ):
+            params = inspect.signature(ants_module.registration).parameters
+    except (TypeError, ValueError):
+        return {}
+    if "random_seed" in params:
+        return {"random_seed": int(seed)}
+    return {}
 
 
 @contextmanager
 def ants_random_seed(seed):
     """Set ``ants.config._random_seed`` for the duration of the block.
 
-    ants.registration passes this module setting as --random-seed. The
-    previous value is restored on exit, so a node never leaks its seed into
+    ants.registration passes this module setting as --random-seed in
+    antspyx >= 0.6.2. When ``ants.config`` is absent (antspyx <= 0.6.1), this
+    context manager is a no-op; callers running registration directly should
+    also merge :func:`ants_registration_seed_kwargs`.
+    The previous value is restored on exit, so a node never leaks its seed into
     the rest of the (worker) process. An explicit node seed takes precedence
     over any process-wide choice (``set_ants_deterministic``).
     """
     import ants
 
-    previous = ants.config._random_seed
-    ants.config._random_seed = int(seed)
+    config = _get_ants_config(ants)
+    if config is None:
+        yield
+        return
+
+    previous = config._random_seed
+    config._random_seed = int(seed)
     try:
         yield
     finally:
-        ants.config._random_seed = previous
+        config._random_seed = previous
 
 
 def match_mask_geometry(img, mask):
