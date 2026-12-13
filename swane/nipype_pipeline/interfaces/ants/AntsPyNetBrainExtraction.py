@@ -95,7 +95,9 @@ class AntsPyNetBrainExtraction(BaseInterface):
 
             # The network inference draws no random numbers; the only random
             # step is the metric sampling of the ANTs registrations antspynet
-            # runs for some modalities.
+            # runs for some modalities. Accepted behavior: with antspyx 0.6.1
+            # (Intel macOS, no ants.config) the seed cannot reach those
+            # registrations, which run unseeded.
             with ants_random_seed(self.inputs.random_seed):
                 prob = antspynet.brain_extraction(img, modality=self.inputs.modality)
 

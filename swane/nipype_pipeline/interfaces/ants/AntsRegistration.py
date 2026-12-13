@@ -14,6 +14,7 @@ from swane.nipype_pipeline.interfaces.ants import (
     DEFAULT_RANDOM_SEED,
     ITK_THREADS_VAR,  # noqa: F401  (re-exported, imported from here)
     ants_random_seed,
+    ants_registration_seed_kwargs,
     thread_env,
 )
 
@@ -168,6 +169,7 @@ class AntsRegistration(BaseInterface):
                 kwargs["aff_iterations"] = (2100, 1200, 1200, 10)
                 kwargs["reg_iterations"] = (100, 70, 50, 20)
 
+            kwargs.update(ants_registration_seed_kwargs(ants, self.inputs.random_seed))
             with ants_random_seed(self.inputs.random_seed):
                 result = ants.registration(
                     fixed=ants.image_read(self.inputs.fixed),

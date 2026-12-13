@@ -264,6 +264,9 @@ class TestAntsRegistrationRuntime:
     ):
         import ants
 
+        if not hasattr(ants, "config"):
+            pytest.skip("ants.config requires antspyx >= 0.6.2")
+
         monkeypatch.setattr(ants.config, "_random_seed", None)
         seen = {}
 
@@ -286,6 +289,54 @@ class TestAntsRegistrationRuntime:
 
         assert seen["seed"] == (DEFAULT_RANDOM_SEED if seed is None else seed)
         assert ants.config._random_seed is None
+
+    @pytest.mark.parametrize("accepts_random_seed", [True, False])
+    def test_random_seed_falls_back_when_ants_config_is_absent(
+        self, workspace, make_nifti, monkeypatch, accepts_random_seed
+    ):
+        """antspyx 0.6.1 (pinned on Intel macOS) has no ``ants.config`` module."""
+        import ants
+
+        monkeypatch.delattr(ants, "config", raising=False)
+        created = {}
+        real_fake = _fake_registration(created, LINEAR_FILES)
+
+        if accepts_random_seed:
+
+            def _fake_061(
+                fixed,
+                moving,
+                type_of_transform,
+                outprefix="",
+                random_seed=None,
+                **kwargs,
+            ):
+                created["random_seed"] = random_seed
+                return real_fake(
+                    fixed,
+                    moving,
+                    type_of_transform,
+                    outprefix=outprefix,
+                    **kwargs,
+                )
+
+            fake_reg = _fake_061
+        else:
+            fake_reg = real_fake
+
+        monkeypatch.setattr(ants, "registration", fake_reg)
+
+        node = AntsRegistration()
+        node.inputs.moving = make_nifti("m.nii.gz", shape=(6, 6, 6))
+        node.inputs.fixed = make_nifti("f.nii.gz", shape=(6, 6, 6))
+        node.inputs.transform_type = "Affine"
+        node.inputs.random_seed = 99
+        node.run()
+
+        if accepts_random_seed:
+            assert created["random_seed"] == 99
+        else:
+            assert "random_seed" not in created["kwargs"]
 
     def test_initial_transform_is_forwarded(
         self, workspace, make_nifti, make_file, monkeypatch
