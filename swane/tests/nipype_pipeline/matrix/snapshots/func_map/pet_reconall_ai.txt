@@ -5,7 +5,7 @@
 #   cost_func = MUTUAL_INFORMATION
 #   freesurfer_step = RECONALL
 #
-# nodes=21 edges=43
+# nodes=24 edges=52
 
 - inputnode [IdentityInterface] mem_gb=0.2 n_procs=1
 - outputnode [IdentityInterface] mem_gb=0.2 n_procs=1
@@ -55,6 +55,28 @@
     environ = {FSLOUTPUTTYPE='NIFTI_GZ'}
     op_string = '-thr -0.850000 -uthr 0.850000'
     output_type = 'NIFTI_GZ'
+- pet_asymmetry_zscore [AsymmetryZscore] mem_gb=0.2 n_procs=1
+    out_file = 'r-pet_asymmetry_zscore.nii.gz'
+- pet_asymmetry_zscore_surf_lh [SampleToSurface] cmd=mri_vol2surf mem_gb=0.2 n_procs=1
+    cortex_mask = True
+    environ = {SUBJECTS_DIR='<SUBJECTS_DIR>'}
+    hemi = 'lh'
+    out_file = 'pet_asymmetry_zscore_surf_lh.mgz'
+    reg_header = True
+    sampling_method = 'point'
+    sampling_range = 0.5
+    sampling_units = 'frac'
+    subjects_dir = '<SUBJECTS_DIR>'
+- pet_asymmetry_zscore_surf_rh [SampleToSurface] cmd=mri_vol2surf mem_gb=0.2 n_procs=1
+    cortex_mask = True
+    environ = {SUBJECTS_DIR='<SUBJECTS_DIR>'}
+    hemi = 'rh'
+    out_file = 'pet_asymmetry_zscore_surf_rh.mgz'
+    reg_header = True
+    sampling_method = 'point'
+    sampling_range = 0.5
+    sampling_units = 'frac'
+    subjects_dir = '<SUBJECTS_DIR>'
 - pet_conv [CustomDcm2niix] cmd=dcm2niix mem_gb=0.2 n_procs=1
     bids_format = False
     compress = 'y'
@@ -128,17 +150,22 @@
     sampling_units = 'frac'
     subjects_dir = '<SUBJECTS_DIR>'
 # connections
+inputnode.aparc_aseg -> pet_asymmetry_zscore.seg_file
 inputnode.bgROI -> pet_zscore.ROI_file
 inputnode.brain_mask -> pet_ai_mask.mask_file
 inputnode.brain_mask -> pet_mask.mask_file
 inputnode.freesurfer_subject_id -> pet_ai_surf_lh.subject_id
 inputnode.freesurfer_subject_id -> pet_ai_surf_rh.subject_id
+inputnode.freesurfer_subject_id -> pet_asymmetry_zscore_surf_lh.subject_id
+inputnode.freesurfer_subject_id -> pet_asymmetry_zscore_surf_rh.subject_id
 inputnode.freesurfer_subject_id -> pet_surf_lh.subject_id
 inputnode.freesurfer_subject_id -> pet_surf_rh.subject_id
 inputnode.freesurfer_subject_id -> pet_zscore_surf_lh.subject_id
 inputnode.freesurfer_subject_id -> pet_zscore_surf_rh.subject_id
 inputnode.freesurfer_subjects_dir -> pet_ai_surf_lh.subjects_dir
 inputnode.freesurfer_subjects_dir -> pet_ai_surf_rh.subjects_dir
+inputnode.freesurfer_subjects_dir -> pet_asymmetry_zscore_surf_lh.subjects_dir
+inputnode.freesurfer_subjects_dir -> pet_asymmetry_zscore_surf_rh.subjects_dir
 inputnode.freesurfer_subjects_dir -> pet_surf_lh.subjects_dir
 inputnode.freesurfer_subjects_dir -> pet_surf_rh.subjects_dir
 inputnode.freesurfer_subjects_dir -> pet_zscore_surf_lh.subjects_dir
@@ -159,8 +186,14 @@ pet_ai_mask.out_file -> pet_ai_surf_rh.source_file
 pet_ai_surf_lh.out_file -> outputnode.ai_surf_lh
 pet_ai_surf_rh.out_file -> outputnode.ai_surf_rh
 pet_ai_threshold.out_file -> pet_ai_2_ref_apply_warp.in_file
+pet_asymmetry_zscore.out_file -> outputnode.asymmetry_zscore
+pet_asymmetry_zscore.out_file -> pet_asymmetry_zscore_surf_lh.source_file
+pet_asymmetry_zscore.out_file -> pet_asymmetry_zscore_surf_rh.source_file
+pet_asymmetry_zscore_surf_lh.out_file -> outputnode.asymmetry_zscore_surf_lh
+pet_asymmetry_zscore_surf_rh.out_file -> outputnode.asymmetry_zscore_surf_rh
 pet_conv.converted_files -> pet_reOrient.in_file
 pet_mask.out_file -> outputnode.registered_file
+pet_mask.out_file -> pet_asymmetry_zscore.in_file
 pet_mask.out_file -> pet_surf_lh.source_file
 pet_mask.out_file -> pet_surf_rh.source_file
 pet_mask.out_file -> pet_zscore.in_file

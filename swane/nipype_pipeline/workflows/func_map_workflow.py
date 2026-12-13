@@ -10,6 +10,7 @@ from swane.nipype_pipeline.engine.CustomWorkflow import CustomWorkflow
 from swane.nipype_pipeline.interfaces.dcm2nii.CustomDcm2niix import CustomDcm2niix
 from swane.nipype_pipeline.interfaces.geometry.ForceOrient import ForceOrient
 from swane.nipype_pipeline.interfaces.stats.AsymmetryIndex import AsymmetryIndex
+from swane.nipype_pipeline.interfaces.stats.AsymmetryZscore import AsymmetryZscore
 from swane.nipype_pipeline.interfaces.stats.Zscore import Zscore
 from nipype.interfaces.utility import IdentityInterface, Function
 from configparser import SectionProxy
@@ -70,6 +71,8 @@ def func_map_workflow(
         The subject id from FreeSurfer analysis.
     bgROI : path
         Basal ganglia and thalami ROI.
+    aparc_aseg : path
+        If FreeSurfer parcellation is available, aparc+aseg segmentation in reference space.
     ref_2_sym_warp : path
         Nonlinear registration warp from T13D to symmetric atlas.
     ref_2_sym_invwarp : path
@@ -94,6 +97,12 @@ def func_map_workflow(
         If FreeSurfer is available, z-score projection on LH pial surface.
     zscore_surf_rh : list of strings
         If FreeSurfer is available, z-score projection on RH pial surface.
+    asymmetry_zscore : path
+        If FreeSurfer parcellation is available, cortical contralateral z-score map.
+    asymmetry_zscore_surf_lh : path
+        If FreeSurfer surface is available, asymmetry z-score projection on LH pial surface.
+    asymmetry_zscore_surf_rh : path
+        If FreeSurfer surface is available, asymmetry z-score projection on RH pial surface.
     ai : path
         If AI is enabled, asymmetry index map.
     ai_surf_lh : path
@@ -116,6 +125,7 @@ def func_map_workflow(
                 "freesurfer_subjects_dir",
                 "freesurfer_subject_id",
                 "bgROI",
+                "aparc_aseg",
                 "ref_2_sym_warp",
                 "ref_2_sym_invwarp",
             ]
@@ -133,6 +143,9 @@ def func_map_workflow(
                 "zscore",
                 "zscore_surf_lh",
                 "zscore_surf_rh",
+                "asymmetry_zscore",
+                "asymmetry_zscore_surf_lh",
+                "asymmetry_zscore_surf_rh",
                 "ai",
                 "ai_surf_lh",
                 "ai_surf_rh",
@@ -241,6 +254,15 @@ def func_map_workflow(
 
         workflow.connect(zscore, "out_file", outputnode, "zscore")
 
+        # NODE 9: cortical contralateral z-score (asymmetry z-score)
+        asymmetry_zscore = Node(AsymmetryZscore(), name="%s_asymmetry_zscore" % name)
+        asymmetry_zscore.long_name = "asymmetry zscore"
+        asymmetry_zscore.inputs.out_file = "r-%s_asymmetry_zscore.nii.gz" % name
+        workflow.connect(mask, "out_file", asymmetry_zscore, "in_file")
+        workflow.connect(inputnode, "aparc_aseg", asymmetry_zscore, "seg_file")
+
+        workflow.connect(asymmetry_zscore, "out_file", outputnode, "asymmetry_zscore")
+
         if freesurfer_step.has_surface():
             # NODE 10: Projection of z-score on FreeSurfer pial surface
             for side in SIDES:
@@ -265,6 +287,41 @@ def func_map_workflow(
 
                 workflow.connect(
                     zscore_surf_lh, "out_file", outputnode, "zscore_surf_%s" % side
+                )
+
+                asym_zscore_surf = Node(
+                    SampleToSurface(),
+                    name="%s_asymmetry_zscore_surf_%s" % (name, side),
+                )
+                asym_zscore_surf.long_name = side + " asymmetry zscore %s"
+                asym_zscore_surf.inputs.hemi = side
+                asym_zscore_surf.inputs.out_file = "%s_asymmetry_zscore_surf_%s.mgz" % (
+                    name,
+                    side,
+                )
+                asym_zscore_surf.inputs.cortex_mask = True
+                asym_zscore_surf.inputs.reg_header = True
+                asym_zscore_surf.inputs.sampling_method = "point"
+                asym_zscore_surf.inputs.sampling_range = 0.5
+                asym_zscore_surf.inputs.sampling_units = "frac"
+                workflow.connect(
+                    asymmetry_zscore, "out_file", asym_zscore_surf, "source_file"
+                )
+                workflow.connect(
+                    inputnode,
+                    "freesurfer_subjects_dir",
+                    asym_zscore_surf,
+                    "subjects_dir",
+                )
+                workflow.connect(
+                    inputnode, "freesurfer_subject_id", asym_zscore_surf, "subject_id"
+                )
+
+                workflow.connect(
+                    asym_zscore_surf,
+                    "out_file",
+                    outputnode,
+                    "asymmetry_zscore_surf_%s" % side,
                 )
 
     is_ai = config.getboolean_safe("ai")

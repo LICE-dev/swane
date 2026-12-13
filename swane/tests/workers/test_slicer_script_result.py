@@ -595,3 +595,70 @@ def test_main_export_loads_noncontrast_ct_volume(slicer_script, tmp_path, monkey
     module.main_export()
 
     assert "r-ct_noncontrast" in loaded_volumes
+
+
+def test_main_export_loads_asymmetry_zscore_volumes(
+    slicer_script, tmp_path, monkeypatch
+):
+    """Asymmetry z-score volumes are loaded with ColdToHotRainbow and hide_zero=True."""
+    module, log = slicer_script
+    for loader in (
+        "load_fmri_task",
+        "load_fmri_resting_state",
+        "load_vein",
+        "load_freesurfer",
+        "load_seeg",
+    ):
+        monkeypatch.setattr(module, loader, lambda *a, **k: None)
+
+    loaded_color_volumes = {}
+
+    def fake_load_anat(
+        scene_dir,
+        volume_name,
+        color_node_id=None,
+        hide_zero=False,
+        symmetric_window=False,
+    ):
+        loaded_color_volumes[volume_name] = (
+            color_node_id,
+            hide_zero,
+            symmetric_window,
+        )
+        return CallSpy(volume_name, log)
+
+    monkeypatch.setattr(module, "load_anat", fake_load_anat)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["slicer_script_result.py"])
+
+    module.main_export()
+
+    for vol in ("r-asl_asymmetry_zscore", "r-pet_asymmetry_zscore"):
+        assert loaded_color_volumes[vol] == (
+            "vtkMRMLColorTableNodeFileColdToHotRainbow.txt",
+            True,
+            False,
+        )
+
+
+def test_load_freesurfer_loads_asymmetry_zscore_surfaces(
+    slicer_script, tmp_path, monkeypatch
+):
+    """Asymmetry z-score surface overlays are loaded onto the pial surfaces."""
+    module, log = slicer_script
+    loaded_overlays = []
+    monkeypatch.setattr(module, "load_freesurfer_segmentation_file", lambda *a: None)
+    monkeypatch.setattr(
+        module, "load_freesurfer_surf", lambda scene_dir, surf, ref: CallSpy(surf, log)
+    )
+    monkeypatch.setattr(
+        module,
+        "load_freesurfer_overlay",
+        lambda scene_dir, fname, surf: loaded_overlays.append(fname),
+    )
+
+    module.load_freesurfer(str(tmp_path), CallSpy("ref", log))
+
+    for prefix in ("asl_asymmetry_zscore_surf", "pet_asymmetry_zscore_surf"):
+        assert f"{prefix}_lh.mgz" in loaded_overlays
+        assert f"{prefix}_rh.mgz" in loaded_overlays

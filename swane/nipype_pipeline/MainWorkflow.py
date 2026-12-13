@@ -661,6 +661,38 @@ class MainWorkflow(CustomWorkflow):
             sub_folder=self.Result_DIR,
         )
 
+    def _connect_func_map_parcellation(self, func_wf: CustomWorkflow) -> None:
+        """Connect FreeSurfer parcellation stats inputs and sink their outputs."""
+        self.connect(self.freesurfer, "outputnode.bgROI", func_wf, "inputnode.bgROI")
+        self.connect(
+            self.freesurfer,
+            "outputnode.vol_label_file_nii",
+            func_wf,
+            "inputnode.aparc_aseg",
+        )
+
+        for result_name in ("zscore", "asymmetry_zscore"):
+            func_wf.sink_result(
+                save_path=self.base_dir,
+                result_node="outputnode",
+                result_name=result_name,
+                sub_folder=self.Result_DIR,
+            )
+
+        if self.freesurfer_step.has_surface():
+            for result_name in (
+                "zscore_surf_lh",
+                "zscore_surf_rh",
+                "asymmetry_zscore_surf_lh",
+                "asymmetry_zscore_surf_rh",
+            ):
+                func_wf.sink_result(
+                    save_path=self.base_dir,
+                    result_node="outputnode",
+                    result_name=result_name,
+                    sub_folder=self.Result_DIR,
+                )
+
     def launch_asl_analysis(self):
         if not self.subject_input_state_list[DIL.ASL].loaded:
             return
@@ -714,30 +746,7 @@ class MainWorkflow(CustomWorkflow):
                 sub_folder=self.Result_DIR,
             )
         if self.freesurfer_step.has_parcellation():
-            self.connect(
-                self.freesurfer, "outputnode.bgROI", self.asl, "inputnode.bgROI"
-            )
-
-            self.asl.sink_result(
-                save_path=self.base_dir,
-                result_node="outputnode",
-                result_name="zscore",
-                sub_folder=self.Result_DIR,
-            )
-
-            if self.freesurfer_step.has_surface():
-                self.asl.sink_result(
-                    save_path=self.base_dir,
-                    result_node="outputnode",
-                    result_name="zscore_surf_lh",
-                    sub_folder=self.Result_DIR,
-                )
-                self.asl.sink_result(
-                    save_path=self.base_dir,
-                    result_node="outputnode",
-                    result_name="zscore_surf_rh",
-                    sub_folder=self.Result_DIR,
-                )
+            self._connect_func_map_parcellation(self.asl)
 
         if self.subject_config.getboolean_safe(DIL.ASL, "ai"):
             self.ensure_sym_registration()
@@ -831,29 +840,7 @@ class MainWorkflow(CustomWorkflow):
             )
 
         if self.freesurfer_step.has_parcellation():
-            self.connect(
-                self.freesurfer, "outputnode.bgROI", self.pet, "inputnode.bgROI"
-            )
-            self.pet.sink_result(
-                save_path=self.base_dir,
-                result_node="outputnode",
-                result_name="zscore",
-                sub_folder=self.Result_DIR,
-            )
-
-            if self.freesurfer_step.has_surface():
-                self.pet.sink_result(
-                    save_path=self.base_dir,
-                    result_node="outputnode",
-                    result_name="zscore_surf_lh",
-                    sub_folder=self.Result_DIR,
-                )
-                self.pet.sink_result(
-                    save_path=self.base_dir,
-                    result_node="outputnode",
-                    result_name="zscore_surf_rh",
-                    sub_folder=self.Result_DIR,
-                )
+            self._connect_func_map_parcellation(self.pet)
 
         if self.subject_config.getboolean_safe(DIL.PET, "ai"):
             self.ensure_sym_registration()

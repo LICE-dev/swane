@@ -1060,9 +1060,11 @@ def load_freesurfer(scene_dir: str, ref_node):
         "pet_surf",
         "pet_ai_surf",
         "pet_zscore_surf",
+        "pet_asymmetry_zscore_surf",
         "asl_surf",
         "asl_ai_surf",
         "asl_zscore_surf",
+        "asl_asymmetry_zscore_surf",
     ]
     for overlay in overlays:
         load_freesurfer_overlay(scene_dir, overlay + "_lh.mgz", lh_pial)
@@ -1505,7 +1507,19 @@ def main_export():
     # Load colored volumes
     color_volumes = [
         ("r-asl_ai", "vtkMRMLColorTableNodeFileDivergingBlueRed.txt", False, True),
+        (
+            "r-asl_asymmetry_zscore",
+            "vtkMRMLColorTableNodeFileColdToHotRainbow.txt",
+            True,
+            False,
+        ),
         ("r-pet_ai", "vtkMRMLColorTableNodeFileDivergingBlueRed.txt", False, True),
+        (
+            "r-pet_asymmetry_zscore",
+            "vtkMRMLColorTableNodeFileColdToHotRainbow.txt",
+            True,
+            False,
+        ),
         ("r-pet", "vtkMRMLColorTableNodeFileColdToHotRainbow.txt", True, False),
         ("r-pet_zscore", "vtkMRMLColorTableNodeFileColdToHotRainbow.txt", False, False),
         ("r-asl", "vtkMRMLColorTableNodeFileColdToHotRainbow.txt", True, False),

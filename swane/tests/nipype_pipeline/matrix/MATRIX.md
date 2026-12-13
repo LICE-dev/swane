@@ -94,10 +94,10 @@ Overview of 89 construction scenarios across 16 workflow families. Each row is o
 | [ants_backend](snapshots/func_map/ants_backend.txt) | ai=true; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=DISABLED; registration_engine=ANTS | 16 / 25 | `dcm2niix`, `niimath` | — |
 | [no_freesurfer_ai](snapshots/func_map/no_freesurfer_ai.txt) | ai=true; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=DISABLED | 14 / 22 | `applywarp`, `dcm2niix`, `flirt`, `niimath` | — |
 | [no_freesurfer_no_ai](snapshots/func_map/no_freesurfer_no_ai.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=DISABLED | 8 / 11 | `dcm2niix`, `flirt`, `niimath` | — |
-| [pet_reconall_ai](snapshots/func_map/pet_reconall_ai.txt) | ai=true; config=PET; cost_func=MUTUAL_INFORMATION; freesurfer_step=RECONALL | 21 / 43 | `applywarp`, `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
-| [reconall_ai](snapshots/func_map/reconall_ai.txt) | ai=true; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=RECONALL | 21 / 43 | `applywarp`, `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
-| [reconall_no_ai](snapshots/func_map/reconall_no_ai.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=RECONALL | 13 / 26 | `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
-| [synthseg_no_ai](snapshots/func_map/synthseg_no_ai.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=SYNTHSEG | 9 / 14 | `dcm2niix`, `flirt`, `niimath` | — |
+| [pet_reconall_ai](snapshots/func_map/pet_reconall_ai.txt) | ai=true; config=PET; cost_func=MUTUAL_INFORMATION; freesurfer_step=RECONALL | 24 / 52 | `applywarp`, `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
+| [reconall_ai](snapshots/func_map/reconall_ai.txt) | ai=true; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=RECONALL | 24 / 52 | `applywarp`, `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
+| [reconall_no_ai](snapshots/func_map/reconall_no_ai.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=RECONALL | 16 / 35 | `dcm2niix`, `flirt`, `mri_vol2surf`, `niimath` | — |
+| [synthseg_no_ai](snapshots/func_map/synthseg_no_ai.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=SYNTHSEG | 10 / 17 | `dcm2niix`, `flirt`, `niimath` | — |
 | [test_run](snapshots/func_map/test_run.txt) | ai=false; config=ASL; cost_func=NORMALIZED_MUTUAL_INFORMATION; freesurfer_step=DISABLED; test_run=True | 8 / 11 | `dcm2niix`, `flirt`, `niimath` | — |
 
 ## linear_reg
