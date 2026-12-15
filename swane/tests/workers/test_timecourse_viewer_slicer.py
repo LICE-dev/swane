@@ -265,6 +265,13 @@ TWO_PLOTS_DRIVER = textwrap.dedent("""
     """)
 
 
+# What Slicer prints when the machine has no usable OpenGL for its views
+OPENGL_FAILURE_MARKERS = (
+    "wglChoosePixelFormatARB",
+    "failed to get valid pixel format",
+)
+
+
 def test_two_stacked_charts(slicer_executable, tmp_path):
     out_json = tmp_path / "two_plots.json"
     driver = tmp_path / "two_plots_driver.py"
@@ -278,7 +285,13 @@ def test_two_stacked_charts(slicer_executable, tmp_path):
         slicer_executable, driver, timeout=300, flags=("--ignore-slicerrc",)
     )
 
-    assert out_json.exists(), proc.stdout + proc.stderr
+    output = proc.stdout + proc.stderr
+    if not out_json.exists() and any(
+        marker in output for marker in OPENGL_FAILURE_MARKERS
+    ):
+        # e.g. the GitHub Windows runners: no OpenGL driver for the main window
+        pytest.skip("Slicer could not create an OpenGL context for its main window")
+    assert out_json.exists(), output
     result = json.loads(out_json.read_text())
     assert "error" not in result, result.get("error")
     # Conventional (2) -> Slicer's ConventionalPlotView (36) -> SWANe 5100 + 36
