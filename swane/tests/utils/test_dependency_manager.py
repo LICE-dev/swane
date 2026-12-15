@@ -215,6 +215,49 @@ class TestToolChecksMocked:
         monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
         assert DependencyManager.check_freesurfer().state == DependenceStatus.MISSING
 
+    def test_check_freesurfer_replaces_unmounted_subjects_dir(
+        self, monkeypatch, tmp_path
+    ):
+        """A stale SUBJECTS_DIR is replaced by an existing FreeSurfer folder."""
+        (tmp_path / "subjects").mkdir()
+        monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
+        monkeypatch.setenv("FREESURFER_HOME", str(tmp_path))
+        monkeypatch.setenv("SUBJECTS_DIR", str(tmp_path / "unmounted_disk"))
+        DependencyManager.check_freesurfer()
+        assert os.environ["SUBJECTS_DIR"] == str(tmp_path / "subjects")
+
+    def test_check_freesurfer_drops_stale_subjects_dir_without_home(
+        self, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
+        monkeypatch.delenv("FREESURFER_HOME", raising=False)
+        monkeypatch.setenv("SUBJECTS_DIR", str(tmp_path / "unmounted_disk"))
+        DependencyManager.check_freesurfer()
+        assert "SUBJECTS_DIR" not in os.environ
+
+    def test_check_freesurfer_keeps_existing_subjects_dir(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
+        monkeypatch.setenv("SUBJECTS_DIR", str(tmp_path))
+        DependencyManager.check_freesurfer()
+        assert os.environ["SUBJECTS_DIR"] == str(tmp_path)
+
+    def test_stale_subjects_dir_does_not_break_fscommand_nodes(
+        self, monkeypatch, tmp_path
+    ):
+        """Regression: nodes built after the check must not fail on SUBJECTS_DIR."""
+        from nipype.interfaces.freesurfer import MRIConvert
+
+        fs_home = tmp_path / "fs"
+        fs_home.mkdir()
+        (fs_home / "build-stamp.txt").write_text(
+            "freesurfer-linux-ubuntu22_x86_64-7.4.1-20230509-7eb8460\n"
+        )
+        monkeypatch.setenv("FREESURFER_HOME", str(fs_home))
+        monkeypatch.setenv("SUBJECTS_DIR", str(tmp_path / "unmounted_disk"))
+        monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
+        DependencyManager.check_freesurfer()
+        MRIConvert()
+
     def test_check_freesurfer_without_home(self, monkeypatch):
         monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: ("7.4.0", "7.4.0"))
         monkeypatch.delenv("FREESURFER_HOME", raising=False)
