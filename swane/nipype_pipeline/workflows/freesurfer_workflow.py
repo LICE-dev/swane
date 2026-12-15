@@ -9,7 +9,7 @@ from math import trunc
 
 from swane.nipype_pipeline.interfaces.freesurfer.SynthSeg import SynthSeg
 from swane.nipype_pipeline.interfaces.utils import (
-    getn,
+    select_aparc_aseg,
     get_synth_cpu_config,
     apply_synth_num_threads,
 )
@@ -341,7 +341,7 @@ def freesurfer_workflow(
                 (
                     recon_all_recon_pial,
                     aparc_aseg2ref,
-                    [(("aparc_aseg", getn, 0), "source_file")],
+                    [(("aparc_aseg", select_aparc_aseg), "source_file")],
                 )
             ]
         )
@@ -360,7 +360,7 @@ def freesurfer_workflow(
                 (
                     recon_all_recon_pial,
                     aparc_aseg2nii,
-                    [(("aparc_aseg", getn, 0), "source_file")],
+                    [(("aparc_aseg", select_aparc_aseg), "source_file")],
                 )
             ]
         )
