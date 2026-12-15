@@ -740,6 +740,16 @@ GLOBAL_PREFERENCES[category]["auto_import"] = PreferenceEntry(
     label=strings.menu_auto_import,
     default="true",
 )
+GLOBAL_PREFERENCES[category]["freesurfer_subjects_dir"] = PreferenceEntry(
+    input_type=InputTypes.BOOLEAN,
+    label="Save FreeSurfer subjects in the system SUBJECTS_DIR",
+    tooltip="When enabled, recon-all output of new subjects goes to the "
+    "SUBJECTS_DIR set in the environment instead of the subject folder. "
+    "Existing FreeSurfer runs keep their location.",
+    default="false",
+    dependency="is_freesurfer",
+    dependency_fail_tooltip="FreeSurfer not detected",
+)
 category = GlobalPrefCategoryList.PERFORMANCE
 GLOBAL_PREFERENCES[category] = {}
 GLOBAL_PREFERENCES[category]["max_subj"] = PreferenceEntry(

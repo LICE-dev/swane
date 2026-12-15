@@ -41,7 +41,8 @@ from swane.config.ConfigManager import ConfigManager
 from swane.config import dependency_policy
 from swane.workers.DicomSearchWorker import DicomSearchWorker
 from swane.utils.DataInputList import DataInputList
-from swane.utils.DependencyManager import DependencyManager
+from swane.utils.DependencyManager import DependencyManager, user_subjects_dir
+from swane.utils.freesurfer_location import recorded_location
 from swane.config.preference_list import WorkflowTypes
 from swane.nipype_pipeline.engine.WorkflowReport import WorkflowReport, WorkflowSignals
 from swane.utils.Subject import Subject, SubjectRet
@@ -865,6 +866,22 @@ class SubjectTab(QTabWidget):
                 self.toggle_workflow_execution(
                     resume=resume, resume_freesurfer=resume_freesurfer
                 )
+            elif workflow_start_ret == SubjectRet.ExecWfFreesurferDirUnusable:
+                # A recorded run wins over the preference: name where it is
+                recorded = recorded_location(self.subject.folder)
+                if recorded is not None:
+                    text = strings.subj_tab_fs_recorded_subjects_dir_unusable % (
+                        recorded.path
+                    )
+                else:
+                    text = strings.subj_tab_fs_subjects_dir_unusable % (
+                        user_subjects_dir() or "not set"
+                    )
+                msg_box = QMessageBox()
+                msg_box.setText(text)
+                msg_box.setIcon(QMessageBox.Icon.Warning)
+                msg_box.setStandardButtons(QMessageBox.StandardButton.Ok)
+                msg_box.exec()
             elif workflow_start_ret == SubjectRet.ExecWfStatusError:
                 # Already running, should not be possible
                 pass

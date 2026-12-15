@@ -6,7 +6,19 @@ from enum import Enum, auto
 from swane.config.ConfigManager import ConfigManager
 from swane.config import dependency_policy
 from swane.utils.SubjectInputStateList import SubjectInputStateList
-from swane.utils.DependencyManager import DependencyManager
+from swane.utils.DependencyManager import DependencyManager, user_subjects_dir
+from swane.utils.freesurfer_location import (
+    RESERVATION_DIR,
+    FreesurferLocation,
+    clear_location,
+    get_swane_id,
+    is_usable_subjects_dir,
+    marker_owner,
+    recorded_location,
+    release,
+    reserve_name,
+    save_location,
+)
 from swane.workers.DicomSearchWorker import DicomSearchWorker
 from swane.workers.worker_pool import start_worker
 from swane.resources import strings
@@ -52,6 +64,7 @@ class SubjectRet(Enum):
     ExecWfStarted = auto()
     ExecWfStopped = auto()
     ExecWfStatusError = auto()
+    ExecWfFreesurferDirUnusable = auto()
 
 
 class Subject:
@@ -893,13 +906,24 @@ class Subject:
         """
         shutil.rmtree(self.result_dir(), ignore_errors=True)
 
+    def freesurfer_location(self) -> FreesurferLocation:
+        """
+        Returns
+        -------
+        The recorded FreeSurfer location or, if none, <subject folder>/FS
+        """
+        recorded = recorded_location(self.folder)
+        if recorded is not None:
+            return recorded
+        return FreesurferLocation(self.folder, FS_DIR)
+
     def freesurfer_dir(self) -> str:
         """
         Returns
         -------
         The freesurfer subject directory path
         """
-        return os.path.join(self.folder, FS_DIR)
+        return self.freesurfer_location().path
 
     def freesurfer_dir_exists(self) -> bool:
         """
@@ -913,13 +937,132 @@ class Subject:
         """
         Delete any previous freesurfer run
         """
-        shutil.rmtree(self.freesurfer_dir(), ignore_errors=True)
+        recorded = recorded_location(self.folder)
+        if recorded is None:
+            shutil.rmtree(self.freesurfer_dir(), ignore_errors=True)
+        else:
+            # A shared SUBJECTS_DIR: delete only what this subject owns
+            release(recorded, get_swane_id(self.folder))
+            clear_location(self.folder)
 
         freesurfer_workflow_dir = os.path.join(
             self.workflow_dir(),
             "freesurfer",
         )
         shutil.rmtree(freesurfer_workflow_dir, ignore_errors=True)
+
+    def _runs_recon_all(self) -> bool:
+        """
+        Returns
+        -------
+        True if the generated workflow runs recon-all
+        """
+        return self.workflow is not None and self.workflow.freesurfer_step.has_surface()
+
+    @staticmethod
+    def _is_reachable(location: FreesurferLocation) -> bool:
+        """
+        Returns
+        -------
+        True if a recorded SUBJECTS_DIR is writable and still holds the
+        reservations. An empty folder (e.g. the mount point of a detached
+        disk) is not reachable, so its record is never mistaken for foreign.
+        """
+        return is_usable_subjects_dir(location.subjects_dir) and os.path.isdir(
+            os.path.join(location.subjects_dir, RESERVATION_DIR)
+        )
+
+    def _owns(self, location: FreesurferLocation) -> bool:
+        """
+        Returns
+        -------
+        True if the reservation of location carries this subject id
+        """
+        owner = marker_owner(location.subjects_dir, location.subject_id)
+        return owner == get_swane_id(self.folder)
+
+    def _new_location_available(self) -> bool:
+        """
+        Returns
+        -------
+        True if a location can be decided for a subject with no usable record
+        """
+        if os.path.exists(os.path.join(self.folder, FS_DIR)):
+            return True
+        if not self.global_config.get_freesurfer_subjects_dir_pref():
+            return True
+        return is_usable_subjects_dir(user_subjects_dir())
+
+    def _freesurfer_location_available(self, resetting: bool) -> bool:
+        """
+        Side-effect free check, done before anything is deleted, that
+        recon-all will have somewhere to write.
+
+        Parameters
+        ----------
+        resetting: bool
+            True if the recorded FreeSurfer run is about to be deleted, so a
+            new location will be decided
+
+        Returns
+        -------
+        False if the start must be refused with ExecWfFreesurferDirUnusable
+        """
+        recorded = recorded_location(self.folder)
+        if recorded is None:
+            return self._new_location_available()
+        if not self._is_reachable(recorded):
+            return False
+        if resetting or not self._owns(recorded):
+            return self._new_location_available()
+        return True
+
+    def _forget_foreign_recorded_location(self):
+        """
+        Forget a recorded location whose reservation no longer carries this
+        subject id: that FreeSurfer folder is left alone, and a new name is
+        chosen.
+        """
+        recorded = recorded_location(self.folder)
+        if (
+            recorded is not None
+            and self._is_reachable(recorded)
+            and not self._owns(recorded)
+        ):
+            clear_location(self.folder)
+
+    def resolve_freesurfer_location(self) -> FreesurferLocation | None:
+        """
+        Decide where recon-all writes for this subject.
+
+        The recorded location wins; a subject with a FreeSurfer folder in its
+        own folder, or with the SUBJECTS_DIR preference off, uses
+        <subject folder>/FS; otherwise a name is reserved in the user's
+        SUBJECTS_DIR and recorded.
+
+        Returns
+        -------
+        The location, or None if the SUBJECTS_DIR to use is not usable
+        """
+        recorded = recorded_location(self.folder)
+        if recorded is not None:
+            if not self._is_reachable(recorded):
+                return None
+            return recorded
+        legacy = FreesurferLocation(self.folder, FS_DIR)
+        if (
+            os.path.exists(legacy.path)
+            or not self.global_config.get_freesurfer_subjects_dir_pref()
+        ):
+            return legacy
+        subjects_dir = user_subjects_dir()
+        if not is_usable_subjects_dir(subjects_dir):
+            return None
+        subjects_dir = os.path.abspath(subjects_dir)
+        name = reserve_name(subjects_dir, self.name, get_swane_id(self.folder))
+        location = FreesurferLocation(subjects_dir, name)
+        save_location(self.folder, location)
+        return location
 
     def start_workflow(
         self,
@@ -948,6 +1091,16 @@ class Subject:
         # Already executing workflow
         if self.is_workflow_process_alive():
             return SubjectRet.ExecWfStatusError
+        # Refuses before deleting anything if recon-all has nowhere to write
+        if self._runs_recon_all():
+            recorded = recorded_location(self.folder)
+            resetting = (
+                resume_freesurfer is False
+                and recorded is not None
+                and os.path.exists(recorded.path)
+            )
+            if not self._freesurfer_location_available(resetting):
+                return SubjectRet.ExecWfFreesurferDirUnusable
         # Checks for a previous workflow execution
         if self.workflow_dir_exists():
             if resume is not False and not self.can_resume_workflow():
@@ -959,11 +1112,23 @@ class Subject:
                 self.delete_result_dir()
 
         # Checks for a previous workflow FreeSurfer execution
-        if self.config.get_workflow_freesurfer_pref() and self.freesurfer_dir_exists():
-            if resume_freesurfer is None:
-                return SubjectRet.ExecWfResumeFreesurfer
-            elif not resume_freesurfer:
-                self.delete_freesurfer_dir()
+        if self.config.get_workflow_freesurfer_pref():
+            if self._runs_recon_all():
+                self._forget_foreign_recorded_location()
+            if self.freesurfer_dir_exists():
+                if resume_freesurfer is None:
+                    return SubjectRet.ExecWfResumeFreesurfer
+                elif not resume_freesurfer:
+                    self.delete_freesurfer_dir()
+
+        # Decides where recon-all writes, reserving a SUBJECTS_DIR name if needed
+        if self._runs_recon_all():
+            location = self.resolve_freesurfer_location()
+            if location is None:
+                return SubjectRet.ExecWfFreesurferDirUnusable
+            self.workflow.set_freesurfer_location(
+                location.subjects_dir, location.subject_id
+            )
 
         queue = Queue(maxsize=500)
 

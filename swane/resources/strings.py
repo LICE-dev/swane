@@ -166,6 +166,15 @@ a new analysis?"""
 )
 subj_tab_old_wf_resume = "Resume execution"
 subj_tab_old_wf_reset = "New execution"
+subj_tab_fs_subjects_dir_unusable = (
+    "FreeSurfer subjects are set to be saved in the system SUBJECTS_DIR, but that "
+    "folder is not set, missing or not writable (%s). Fix SUBJECTS_DIR, or disable "
+    "the option in the global settings to use the subject folder."
+)
+subj_tab_fs_recorded_subjects_dir_unusable = (
+    "The FreeSurfer run of this subject is saved in %s, which is not reachable "
+    "or not writable. Make it available again (e.g. connect the disk) and retry."
+)
 subj_tab_old_fs_found = "An existing FreeSurfer folder was detected. Do you want to keep or delete the existing folder?"
 subj_tab_old_fs_resume = "Keep folder"
 subj_tab_old_fs_reset = "Delete folder"
