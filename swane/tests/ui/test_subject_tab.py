@@ -677,6 +677,84 @@ def test_incompatible_previous_workflow_asks_for_a_new_execution(
         assert tab.exec_button.text() != strings.EXECBUTTONTEXT_STOP
 
 
+def test_unusable_subjects_dir_shows_warning(qtbot, monkeypatch, main_window):
+    """An unusable SUBJECTS_DIR stops the execution with a warning."""
+    import swane.ui.SubjectTab as subject_tab_module
+
+    subject = _loaded_subject(
+        main_window.global_config,
+        main_window.dependency_manager,
+        name="subj_fs_unusable",
+    )
+    tab = SubjectTab(main_window.global_config, subject, main_window)
+    qtbot.addWidget(tab)
+    monkeypatch.setattr(subject, "is_workflow_process_alive", lambda: False)
+    monkeypatch.setattr(
+        subject,
+        "start_workflow",
+        lambda **kwargs: SubjectRet.ExecWfFreesurferDirUnusable,
+    )
+    monkeypatch.setattr(
+        subject_tab_module, "user_subjects_dir", lambda: "/unmounted/subjects"
+    )
+
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+
+    def fake_exec(box):
+        shown.append(box.text())
+        return QMessageBox.StandardButton.Ok
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
+
+    tab.toggle_workflow_execution()
+
+    assert shown == [strings.subj_tab_fs_subjects_dir_unusable % "/unmounted/subjects"]
+    assert tab.exec_button.text() != strings.EXECBUTTONTEXT_STOP
+
+
+def test_unusable_recorded_subjects_dir_names_the_run(qtbot, monkeypatch, main_window):
+    """A recorded FreeSurfer run that is unreachable gets its own message."""
+    import swane.ui.SubjectTab as subject_tab_module
+    from swane.utils.freesurfer_location import FreesurferLocation
+
+    subject = _loaded_subject(
+        main_window.global_config,
+        main_window.dependency_manager,
+        name="subj_fs_recorded",
+    )
+    tab = SubjectTab(main_window.global_config, subject, main_window)
+    qtbot.addWidget(tab)
+    monkeypatch.setattr(subject, "is_workflow_process_alive", lambda: False)
+    monkeypatch.setattr(
+        subject,
+        "start_workflow",
+        lambda **kwargs: SubjectRet.ExecWfFreesurferDirUnusable,
+    )
+    monkeypatch.setattr(
+        subject_tab_module,
+        "recorded_location",
+        lambda folder: FreesurferLocation("/mnt/fsdisk", "subj_fs_recorded"),
+    )
+
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda box: shown.append(box.text()) or QMessageBox.StandardButton.Ok,
+    )
+
+    tab.toggle_workflow_execution()
+
+    assert shown == [
+        strings.subj_tab_fs_recorded_subjects_dir_unusable
+        % "/mnt/fsdisk/subj_fs_recorded"
+    ]
+
+
 class _ModalityMismatchHarness:
     """Drives ``SubjectTab.dicom_import_to_folder`` through the modality-mismatch prompt.
 

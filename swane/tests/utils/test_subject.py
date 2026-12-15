@@ -573,3 +573,226 @@ class TestSubjectDicomImport:
             == SubjectRet.DataImportErrorCopy
         )
         assert subject.dicom_folder_count(DataInputList.T13D) == 0
+
+
+class TestFreesurferLocation:
+    """Where recon-all output goes: subject folder (default) or SUBJECTS_DIR."""
+
+    @pytest.fixture
+    def env(self, global_config, dependency_manager, monkeypatch, tmp_path):
+        from swane.config.config_enums import FreesurferStep
+
+        subject = Subject(global_config, dependency_manager)
+        assert subject.create_new_subject_dir("subj_fs") == SubjectRet.ValidFolder
+        started = []
+
+        class FakeWorkflowProcess:
+            def __init__(self, *args):
+                pass
+
+            def start(self):
+                started.append(True)
+
+        class FakeWorkflow:
+            freesurfer_step = FreesurferStep.AUTORECON_PIAL
+            locations = []
+
+            def set_freesurfer_location(self, subjects_dir, subject_id):
+                self.locations.append((subjects_dir, subject_id))
+
+        monkeypatch.setattr(
+            "swane.workers.WorkflowProcess.WorkflowProcess", FakeWorkflowProcess
+        )
+        monkeypatch.setattr(subject_module, "start_worker", lambda worker: None)
+        subjects_dir = tmp_path / "fs_subjects"
+        subjects_dir.mkdir()
+        user_dir = {"value": str(subjects_dir)}
+        monkeypatch.setattr(
+            subject_module, "user_subjects_dir", lambda: user_dir["value"]
+        )
+        pref = {"value": False}
+        monkeypatch.setattr(
+            global_config, "get_freesurfer_subjects_dir_pref", lambda: pref["value"]
+        )
+        subject.workflow = FakeWorkflow()
+        FakeWorkflow.locations = []
+        return SimpleNamespace(
+            subject=subject,
+            started=started,
+            sd=str(subjects_dir),
+            pref=pref,
+            user_dir=user_dir,
+            workflow=subject.workflow,
+        )
+
+    @staticmethod
+    def _owner(env, name):
+        from swane.utils.freesurfer_location import marker_owner
+
+        return marker_owner(env.sd, name)
+
+    def test_pref_off_stays_legacy(self, env):
+        from swane.utils.freesurfer_location import recorded_location
+
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted
+        assert env.workflow.locations == [(env.subject.folder, "FS")]
+        assert recorded_location(env.subject.folder) is None
+        assert os.listdir(env.sd) == []
+
+    def test_pref_on_reserves_and_records(self, env):
+        from swane.utils.freesurfer_location import (
+            FreesurferLocation,
+            get_swane_id,
+            recorded_location,
+        )
+
+        env.pref["value"] = True
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted
+        assert env.workflow.locations == [(env.sd, "subj_fs")]
+        assert self._owner(env, "subj_fs") == get_swane_id(env.subject.folder)
+        assert recorded_location(env.subject.folder) == FreesurferLocation(
+            env.sd, "subj_fs"
+        )
+        assert env.subject.freesurfer_dir() == os.path.join(env.sd, "subj_fs")
+        assert not os.path.exists(os.path.join(env.sd, "subj_fs"))
+
+    def test_recorded_location_wins_after_pref_off(self, env):
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        env.pref["value"] = False
+        env.workflow.locations.clear()
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted
+        assert env.workflow.locations == [(env.sd, "subj_fs")]
+
+    def test_existing_own_folder_prompts_and_reset_deletes_it(self, env):
+        from swane.utils.freesurfer_location import get_swane_id
+
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        os.makedirs(os.path.join(env.sd, "subj_fs", "mri"))
+
+        assert env.subject.start_workflow() == SubjectRet.ExecWfResumeFreesurfer
+        assert env.subject.start_workflow(resume_freesurfer=True) == (
+            SubjectRet.ExecWfStarted
+        )
+        assert os.path.isdir(os.path.join(env.sd, "subj_fs", "mri"))
+
+        env.workflow.locations.clear()
+        assert env.subject.start_workflow(resume_freesurfer=False) == (
+            SubjectRet.ExecWfStarted
+        )
+        assert not os.path.exists(os.path.join(env.sd, "subj_fs"))
+        # reserved again, same name, fresh run
+        assert env.workflow.locations == [(env.sd, "subj_fs")]
+        assert self._owner(env, "subj_fs") == get_swane_id(env.subject.folder)
+
+    def test_foreign_marker_on_record_is_left_alone(self, env):
+        from swane.utils.freesurfer_location import RESERVATION_DIR
+
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        os.makedirs(os.path.join(env.sd, "subj_fs", "mri"))
+        with open(os.path.join(env.sd, RESERVATION_DIR, "subj_fs.json"), "w") as f:
+            f.write('{"swane_id": "other"}')
+        env.workflow.locations.clear()
+
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted
+        assert env.workflow.locations == [(env.sd, "subj_fs_2")]
+        assert os.path.isdir(os.path.join(env.sd, "subj_fs", "mri"))
+        assert self._owner(env, "subj_fs") == "other"
+
+    def test_unmounted_recorded_dir_is_unusable_and_keeps_record(self, env):
+        import shutil as _shutil
+
+        from swane.utils.freesurfer_location import (
+            FreesurferLocation,
+            recorded_location,
+        )
+
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        env.started.clear()
+        _shutil.rmtree(env.sd)
+
+        assert env.subject.start_workflow() == (SubjectRet.ExecWfFreesurferDirUnusable)
+        assert recorded_location(env.subject.folder) == FreesurferLocation(
+            env.sd, "subj_fs"
+        )
+        assert env.started == []
+
+    @pytest.mark.parametrize("user_dir", [None, "missing"])
+    def test_pref_on_unusable_user_dir_refuses(self, env, user_dir):
+        from swane.utils.freesurfer_location import recorded_location
+
+        env.pref["value"] = True
+        env.user_dir["value"] = (
+            None if user_dir is None else os.path.join(env.sd, user_dir)
+        )
+        assert env.subject.start_workflow() == (SubjectRet.ExecWfFreesurferDirUnusable)
+        assert recorded_location(env.subject.folder) is None
+        assert env.started == []
+
+    def test_legacy_fs_folder_with_pref_on_stays_legacy(self, env):
+        os.makedirs(os.path.join(env.subject.folder, "FS", "mri"))
+        env.pref["value"] = True
+        assert env.subject.start_workflow(resume_freesurfer=True) == (
+            SubjectRet.ExecWfStarted
+        )
+        assert env.workflow.locations == [(env.subject.folder, "FS")]
+        assert os.listdir(env.sd) == []
+
+    def test_synthseg_step_writes_nothing(self, env):
+        from swane.config.config_enums import FreesurferStep
+
+        env.workflow.freesurfer_step = FreesurferStep.SYNTHSEG
+        env.pref["value"] = True
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted
+        assert env.workflow.locations == []
+        assert os.listdir(env.sd) == []
+
+    # Review fixes: nothing is deleted before a start that cannot happen, an
+    # empty mount point is not mistaken for a foreign reservation, and a run
+    # that does not use recon-all is not blocked by a stale record.
+
+    def test_new_execution_with_unusable_dir_deletes_nothing(self, env):
+        os.makedirs(os.path.join(env.subject.workflow_dir(), "convert"))
+        env.pref["value"] = True
+        env.user_dir["value"] = None
+        assert env.subject.start_workflow(resume=False) == (
+            SubjectRet.ExecWfFreesurferDirUnusable
+        )
+        assert env.subject.workflow_dir_exists()
+
+    def test_reset_with_unusable_user_dir_keeps_old_run(self, env):
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        os.makedirs(os.path.join(env.sd, "subj_fs", "mri"))
+        env.user_dir["value"] = None
+        assert env.subject.start_workflow(resume_freesurfer=False) == (
+            SubjectRet.ExecWfFreesurferDirUnusable
+        )
+        assert os.path.isdir(os.path.join(env.sd, "subj_fs", "mri"))
+
+    def test_empty_mount_point_keeps_record(self, env):
+        import shutil as _shutil
+
+        from swane.utils.freesurfer_location import RESERVATION_DIR, recorded_location
+
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        recorded = recorded_location(env.subject.folder)
+        # unmounted disk: the mount point folder is still there, but empty
+        _shutil.rmtree(os.path.join(env.sd, RESERVATION_DIR))
+        assert env.subject.start_workflow() == (SubjectRet.ExecWfFreesurferDirUnusable)
+        assert recorded_location(env.subject.folder) == recorded
+
+    def test_synthseg_with_unreachable_record_starts(self, env):
+        import shutil as _shutil
+
+        from swane.config.config_enums import FreesurferStep
+
+        env.pref["value"] = True
+        env.subject.start_workflow()
+        _shutil.rmtree(env.sd)
+        env.workflow.freesurfer_step = FreesurferStep.SYNTHSEG
+        assert env.subject.start_workflow() == SubjectRet.ExecWfStarted

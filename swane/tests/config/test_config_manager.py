@@ -49,6 +49,12 @@ class TestGlobalConfig:
             == "custom_dcm"
         )
 
+    def test_freesurfer_subjects_dir_pref(self, tmp_path):
+        config = ConfigManager(global_base_folder=str(tmp_path))
+        assert config.get_freesurfer_subjects_dir_pref() is False
+        config[GlobalPrefCategoryList.MAIN]["freesurfer_subjects_dir"] = "true"
+        assert config.get_freesurfer_subjects_dir_pref() is True
+
     def test_main_working_directory(self, tmp_path):
         config = ConfigManager(global_base_folder=str(tmp_path))
         missing = os.path.join(str(tmp_path), "subjects")

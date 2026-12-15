@@ -203,6 +203,21 @@ def _read_freesurfer_version() -> tuple[str | None, str | None]:
         return None, None
 
 
+# The SUBJECTS_DIR the user set, captured at import, before
+# _fix_unusable_subjects_dir may rewrite os.environ
+_USER_SUBJECTS_DIR = os.environ.get("SUBJECTS_DIR")
+
+
+def user_subjects_dir() -> str | None:
+    """
+    Returns
+    -------
+    The SUBJECTS_DIR set in the environment when SWANe started, even if it was
+    later replaced because it pointed to a missing folder
+    """
+    return _USER_SUBJECTS_DIR
+
+
 def _fix_unusable_subjects_dir() -> None:
     """
     Replace ``SUBJECTS_DIR`` with a directory that exists when it points to a

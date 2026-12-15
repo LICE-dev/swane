@@ -327,6 +327,7 @@ def _process_workflow(tmp_path, freesurfer=None):
     workflow = RecordingWorkflow()
     workflow.base_dir = str(tmp_path)
     workflow.freesurfer = freesurfer
+    workflow.freesurfer_dir = os.path.join(str(tmp_path), "FS")
     workflow.config = {"execution": {}}
     return workflow
 
@@ -380,6 +381,19 @@ def test_freesurfer_log_link_failure_does_not_block_the_run(
 
     assert workflow.ran is True
     assert queue.signals() == [WorkflowSignals.WORKFLOW_STOP]
+
+
+def test_freesurfer_log_follows_location(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    workflow = _process_workflow(tmp_path, freesurfer=object())
+    workflow.freesurfer_dir = os.path.join(str(tmp_path), "subjects", "subj_12")
+
+    WorkflowProcess("subj", workflow, _RecordingQueue()).run()
+
+    log_link = os.path.join(tmp_path, "log", "recon-all.log")
+    assert os.path.realpath(log_link) == os.path.realpath(
+        os.path.join(workflow.freesurfer_dir, "scripts", "recon-all.log")
+    )
 
 
 def test_freesurfer_log_is_linked(monkeypatch, tmp_path):

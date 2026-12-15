@@ -287,6 +287,17 @@ class ConfigManager(configparser.ConfigParser):
             return self[GlobalPrefCategoryList.MAIN]["subjects_prefix"]
         return ""
 
+    def get_freesurfer_subjects_dir_pref(self) -> bool:
+        """
+        Returns
+        -------
+        True if new FreeSurfer subjects go to the system SUBJECTS_DIR instead
+        of the subject folder
+        """
+        return self.getboolean_safe(
+            GlobalPrefCategoryList.MAIN, "freesurfer_subjects_dir"
+        )
+
     def get_default_dicom_folder(self) -> str:
         """
         Returns

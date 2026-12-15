@@ -10,7 +10,7 @@ apply_patches()
 from swane import resources
 
 from swane.utils.ResourceManager import ResourceManager
-from swane.nipype_pipeline.workflows.workflow_constants import RESULT_DIR
+from swane.nipype_pipeline.workflows.workflow_constants import RESULT_DIR, FS_DIR
 from swane.config.ConfigManager import ConfigManager
 from swane.utils.SubjectInputStateList import SubjectInputStateList
 from swane.utils.DataInputList import DataInputList as DIL, FMRI_NUM
@@ -73,6 +73,10 @@ class MainWorkflow(CustomWorkflow):
     freesurfer_step: FreesurferStep = FreesurferStep.DISABLED
     is_hippo_amyg_labels: bool = False
     is_synthseg_fast: bool = False
+    # recon-all output location; launch_freesurfer_analysis defaults it to
+    # <base_dir>/FS, Subject.start_workflow may move it (set_freesurfer_location)
+    freesurfer_subjects_dir: str = None
+    freesurfer_subject_id: str = FS_DIR
     is_flat1: bool = False
     is_tractography: bool = False
     is_tissue_segmentation: bool = False
@@ -318,6 +322,40 @@ class MainWorkflow(CustomWorkflow):
             self.t1, "outputnode.reference_brain", self.sym, "inputnode.in_file"
         )
 
+    @property
+    def freesurfer_dir(self) -> str:
+        """
+        Returns
+        -------
+        The recon-all subject folder
+        """
+        return os.path.join(
+            self.freesurfer_subjects_dir or self.base_dir, self.freesurfer_subject_id
+        )
+
+    def set_freesurfer_location(self, subjects_dir: str, subject_id: str):
+        """
+        Move the recon-all output to subjects_dir/subject_id.
+
+        Called after workflow generation, once the subject decided where its
+        FreeSurfer run lives. The graph is touched only when the FreeSurfer
+        workflow runs recon-all.
+
+        Parameters
+        ----------
+        subjects_dir: str
+            The FreeSurfer SUBJECTS_DIR
+        subject_id: str
+            The FreeSurfer subject name
+        """
+        self.freesurfer_subjects_dir = subjects_dir
+        self.freesurfer_subject_id = subject_id
+        freesurfer = getattr(self, "freesurfer", None)
+        if freesurfer is None or not self.freesurfer_step.has_surface():
+            return
+        freesurfer.get_node("inputnode").inputs.subjects_dir = subjects_dir
+        freesurfer.get_node("recon_all_recon1").inputs.subject_id = subject_id
+
     def launch_freesurfer_analysis(self):
         if self.freesurfer_step == FreesurferStep.DISABLED:
             return
@@ -335,7 +373,8 @@ class MainWorkflow(CustomWorkflow):
         self.freesurfer.long_name = "Freesurfer analysis"
 
         freesurfer_inputnode = self.freesurfer.get_node("inputnode")
-        freesurfer_inputnode.inputs.subjects_dir = self.base_dir
+        self.freesurfer_subjects_dir = self.base_dir
+        freesurfer_inputnode.inputs.subjects_dir = self.freesurfer_subjects_dir
         self.connect(
             self.t1,
             "outputnode.uncorrected_reference",

@@ -280,9 +280,7 @@ class WorkflowProcess(Process):
         log_dir: str
             The subject log folder
         """
-        from swane.nipype_pipeline.workflows.freesurfer_workflow import FS_DIR
-
-        fs_path = os.path.join(self.workflow.base_dir, FS_DIR)
+        fs_path = self.workflow.freesurfer_dir
         log_target = os.path.join(fs_path, "scripts", "recon-all.log")
         log_link = os.path.join(log_dir, "recon-all.log")
         try:

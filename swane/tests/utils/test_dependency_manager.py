@@ -235,6 +235,17 @@ class TestToolChecksMocked:
         DependencyManager.check_freesurfer()
         assert "SUBJECTS_DIR" not in os.environ
 
+    def test_user_subjects_dir_survives_fix(self, monkeypatch, tmp_path):
+        """The user's SUBJECTS_DIR stays readable after the startup rewrite."""
+        stale = str(tmp_path / "unmounted_disk")
+        (tmp_path / "subjects").mkdir()
+        monkeypatch.setattr(dm, "_USER_SUBJECTS_DIR", stale)
+        monkeypatch.setenv("FREESURFER_HOME", str(tmp_path))
+        monkeypatch.setenv("SUBJECTS_DIR", stale)
+        dm._fix_unusable_subjects_dir()
+        assert os.environ["SUBJECTS_DIR"] == str(tmp_path / "subjects")
+        assert dm.user_subjects_dir() == stale
+
     def test_check_freesurfer_keeps_existing_subjects_dir(self, monkeypatch, tmp_path):
         monkeypatch.setattr(dm, "_read_freesurfer_version", lambda: (None, None))
         monkeypatch.setenv("SUBJECTS_DIR", str(tmp_path))
