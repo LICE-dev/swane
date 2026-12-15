@@ -144,6 +144,45 @@ class TestSubjectTab:
         assert progress.isVisible() is False
 
 
+def test_generate_scene_end_refreshes_load_scene_button(
+    qtbot, monkeypatch, main_window, tmp_path
+):
+    """The end of the export re-syncs the Results tab with the disk.
+
+    The scene file may be written without the directory watcher reporting it
+    (lost event, watcher not attached): the end of the export must refresh the
+    load-scene button on its own, whatever the exit status of Slicer was.
+    """
+    subject = _loaded_subject(
+        main_window.global_config, main_window.dependency_manager, name="subj_scene"
+    )
+    tab = SubjectTab(main_window.global_config, subject, main_window)
+    qtbot.addWidget(tab)
+
+    result_dir = tmp_path / "results"
+    result_dir.mkdir()
+    scene_path = result_dir / "scene.mrb"
+    monkeypatch.setattr(subject, "result_dir", lambda: str(result_dir))
+    monkeypatch.setattr(subject, "scene_path", lambda: str(scene_path))
+    monkeypatch.setattr(subject, "is_workflow_process_alive", lambda: False)
+    monkeypatch.setattr(DependencyManager, "is_slicer", staticmethod(lambda cfg: True))
+    tab.load_scene_button_update_state()
+    assert tab.load_scene_button.isEnabled() is False
+
+    def fake_export(callback):
+        # Slicer saves the scene (possibly then hangs or is killed), and the
+        # watcher stays silent: only the end-of-export message arrives.
+        scene_path.write_text("")
+        callback(SlicerExportWorker.END_MSG)
+
+    monkeypatch.setattr(subject, "generate_scene", fake_export)
+
+    tab.generate_scene()
+
+    assert tab.load_scene_button.isEnabled() is True
+    assert tab.isTabEnabled(SubjectTab.RESULTTAB) is True
+
+
 def test_workflow_crash_signal_updates_tab_states(
     qtbot, monkeypatch, main_window, tmp_path
 ):
