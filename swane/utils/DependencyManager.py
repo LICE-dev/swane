@@ -203,6 +203,32 @@ def _read_freesurfer_version() -> tuple[str | None, str | None]:
         return None, None
 
 
+def _fix_unusable_subjects_dir() -> None:
+    """
+    Replace ``SUBJECTS_DIR`` with a directory that exists when it points to a
+    missing one (e.g. an unmounted external disk).
+
+    SWANe always passes an explicit ``subjects_dir`` to FreeSurfer nodes, but
+    Nipype's ``FSCommand`` also reads ``SUBJECTS_DIR`` from the environment
+    when a node is built and validates it as an existing directory, so a stale
+    value makes workflow generation fail. The variable cannot just be removed:
+    Nipype reads it with ``os.environ[...]`` whenever FreeSurfer is detected.
+    The replacement is FreeSurfer's own default, ``$FREESURFER_HOME/subjects``
+    (or ``$FREESURFER_HOME`` itself when that folder is absent).
+    """
+    subjects_dir = os.environ.get("SUBJECTS_DIR")
+    if subjects_dir is None or os.path.isdir(subjects_dir):
+        return
+    fs_home = os.environ.get("FREESURFER_HOME", "")
+    default_dir = os.path.join(fs_home, "subjects")
+    if os.path.isdir(default_dir):
+        os.environ["SUBJECTS_DIR"] = default_dir
+    elif os.path.isdir(fs_home):
+        os.environ["SUBJECTS_DIR"] = fs_home
+    else:
+        del os.environ["SUBJECTS_DIR"]
+
+
 class DependencyManager:
     """
     Manager for checking dependencies and reporting messages about them
@@ -671,6 +697,8 @@ class DependencyManager:
         -------
         A Dependence object with freesurfer and freesurfer matlab runtime information.
         """
+
+        _fix_unusable_subjects_dir()
 
         # FS installed
         raw_version, freesurfer_version = _read_freesurfer_version()
