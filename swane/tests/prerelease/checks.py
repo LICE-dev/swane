@@ -190,6 +190,13 @@ _PARTIAL_COVERAGE = {
     DIL.T2_COR,
 }
 
+#: Inputs whose only result named after the workflow is a derived map (the
+#: rescaled, registered vessel map ``r-ct_angiography_inskull``), not the
+#: resampled series itself, so the before/after centre-of-mass comparison
+#: against the converted series is meaningless. Their registration is judged
+#: by ``_check_ct_angiography_bilateral`` and the ``ct_angiography.*`` checks.
+_DERIVED_MAP_ONLY = {DIL.CT_ANGIOGRAPHY}
+
 #: Inputs whose results are statistical maps (fMRI activation clusters, ICA
 #: z-stats), not a resampled anatomical series, so the series-alignment checks
 #: (centre-of-mass, brain overlap) do not apply: the centre of mass of a sparse
@@ -1118,6 +1125,8 @@ def _check_registration(result, files: list, reference_centre) -> list:
         if data_input in _ACTIVATION_ONLY:
             # fMRI produces activation maps, not a resampled series; the centre
             # of mass of a sparse cluster map does not measure registration.
+            continue
+        if data_input in _DERIVED_MAP_ONLY:
             continue
         if data_input in _PARTIAL_COVERAGE:
             # A partially-covered series (coronal T2 over the temporal lobes)
