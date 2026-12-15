@@ -94,11 +94,47 @@ class Subject:
 
         self.folder = os.path.abspath(subject_folder)
         self.name = os.path.basename(self.folder)
+        self.migrate_legacy_dicom_folders()
         self.input_state_list = SubjectInputStateList(
             self.dicom_folder(), self.global_config
         )
         self.create_config(self.dependency_manager)
         return SubjectRet.ValidFolder
+
+    #: DICOM subfolders renamed in past releases (old name -> new name).
+    LEGACY_DICOM_FOLDERS = {
+        "venous_ct": "ct_angiography",
+        "venous_ct2": "ct_angiography2",
+        "venous_ct3": "ct_angiography3",
+        "venous_ct4": "ct_angiography4",
+    }
+
+    def migrate_legacy_dicom_folders(self) -> list:
+        """
+        Rename the DICOM subfolders of this subject that use a legacy input name.
+
+        A folder is renamed only if the legacy one exists and the new one is
+        missing or an empty placeholder (created by the subject folder tree
+        check), so the call is idempotent and never overwrites loaded data.
+
+        Returns
+        -------
+        The list of legacy folder names that were renamed.
+        """
+
+        renamed = []
+        dicom_root = self.dicom_folder()
+        for old_name, new_name in self.LEGACY_DICOM_FOLDERS.items():
+            old_path = os.path.join(dicom_root, old_name)
+            new_path = os.path.join(dicom_root, new_name)
+            if not os.path.isdir(old_path):
+                continue
+            if os.path.isdir(new_path) and not os.listdir(new_path):
+                os.rmdir(new_path)
+            if not os.path.exists(new_path):
+                os.rename(old_path, new_path)
+                renamed.append(old_name)
+        return renamed
 
     def prepare_scan_dicom_folders(
         self,

@@ -3,7 +3,7 @@
 The pre-release suite sweeps configuration axes that each need something from
 the host: FreeSurfer for recon-all, a GPU for the CUDA paths, enough RAM for
 the Synth tools, the XTRACT protocol data for real tractography, Slicer for
-the venous-CT endocranium segmentation.
+the CT-angiography endocranium segmentation.
 
 Nothing here *fails* when something is missing: an unavailable axis is dropped
 from the plan with an explicit, printable reason, so a run on a partially
@@ -416,7 +416,7 @@ def _probe_slicer(global_config, caps: Capabilities) -> None:
         (
             "Slicer configured"
             if ok
-            else "no valid Slicer path in the global config; venous CT is dropped"
+            else "no valid Slicer path in the global config; CT angiography is dropped"
         ),
     )
 

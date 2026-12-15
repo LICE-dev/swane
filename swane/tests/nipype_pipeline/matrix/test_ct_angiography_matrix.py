@@ -1,5 +1,5 @@
 """Construction matrix for
-:func:`swane.nipype_pipeline.workflows.venous_ct_workflow.venous_ct_workflow`.
+:func:`swane.nipype_pipeline.workflows.ct_angiography_workflow.ct_angiography_workflow`.
 
 CT-angiography veins pipeline. Phase 2 (CP-F) lifted this workflow's CT-specific
 FSL pin (``# FLIRT performs better on CT``) and routed EVERY registration
@@ -26,11 +26,11 @@ from swane.config.config_enums import GlobalPrefCategoryList
 from swane.utils.DataInputList import DataInputList
 from swane.tests.nipype_pipeline.matrix.conftest import import_workflow_or_skip
 
-venous_ct_workflow = import_workflow_or_skip(
-    "swane.nipype_pipeline.workflows.venous_ct_workflow", "venous_ct_workflow"
+ct_angiography_workflow = import_workflow_or_skip(
+    "swane.nipype_pipeline.workflows.ct_angiography_workflow", "ct_angiography_workflow"
 )
 
-SUBDIR = "venous_ct"
+SUBDIR = "ct_angiography"
 
 
 def _iface(node):
@@ -49,16 +49,16 @@ def _incoming(wf, dst_node):
 def _build(
     subject_config, global_config, make_input_dir, make_file, engine, test_run=False
 ):
-    section = subject_config[DataInputList.VENOUS_CT]
+    section = subject_config[DataInputList.CT_ANGIOGRAPHY]
     section["skull_threshold"] = "-1"
     synth = global_config[GlobalPrefCategoryList.SYNTH]
     synth["engine"] = engine
-    return venous_ct_workflow(
-        "venous_ct",
-        venous_ct_dir=make_input_dir("noncontrast"),
+    return ct_angiography_workflow(
+        "ct_angiography",
+        ct_angiography_dir=make_input_dir("noncontrast"),
         config=section,
         synth_config=synth,
-        venous2_ct_dir=[make_input_dir("contrast_0"), make_input_dir("contrast_1")],
+        contrast_ct_dir=[make_input_dir("contrast_0"), make_input_dir("contrast_1")],
         slicer_path=make_file("Slicer.exe", "x"),
         slicer_module_paths=[make_input_dir("wrap_solidify_modules")],
         test_run=test_run,
@@ -67,13 +67,13 @@ def _build(
 
 # name -> engine. ANTS is the resolved default; FSL is the other backend the
 # abstraction routes to. SynthMorph is deliberately not snapshotted here: it
-# falls back to the FSL graph (see ``test_venous_ct_synth_falls_back_to_fsl``
+# falls back to the FSL graph (see ``test_ct_angiography_synth_falls_back_to_fsl``
 # below), so it would only duplicate the ``fsl_backend`` golden.
 SCENARIOS = {"ants_backend": "ANTS", "fsl_backend": "FSL"}
 
 
 @pytest.mark.parametrize("scenario", list(SCENARIOS), ids=list(SCENARIOS))
-def test_venous_ct_matrix(
+def test_ct_angiography_matrix(
     scenario, subject_config, global_config, make_input_dir, make_file, graph_snapshot
 ):
     engine = SCENARIOS[scenario]
@@ -83,11 +83,11 @@ def test_venous_ct_matrix(
         subdir=SUBDIR,
         name=scenario,
         config={"registration_engine": engine},
-        title="venous_ct / %s" % scenario,
+        title="ct_angiography / %s" % scenario,
     )
 
 
-def test_venous_ct_ants_construction(
+def test_ct_angiography_ants_construction(
     subject_config, global_config, make_input_dir, make_file
 ):
     wf = _build(subject_config, global_config, make_input_dir, make_file, "ANTS")
@@ -124,14 +124,14 @@ def test_venous_ct_ants_construction(
     assert (basal_reg, "fwd_which_to_invert", "which_to_invert") in apply_in
     assert not any(_iface(s) == "Merge" for s, _, _ in apply_in)
     # The deterministic result filename is preserved on the abstraction node.
-    assert veins_apply.inputs.out_file == "r-veins_ct_inskull.nii.gz"
+    assert veins_apply.inputs.out_file == "r-ct_angiography_inskull.nii.gz"
 
     # basal output comes from the registration node's own warped output.
     outputnode = next(n for n in wf._graph.nodes() if n.name == "outputnode")
     assert (basal_reg, "warped_file", "basal") in _incoming(wf, outputnode)
 
 
-def test_venous_ct_fsl_construction(
+def test_ct_angiography_fsl_construction(
     subject_config, global_config, make_input_dir, make_file
 ):
     """Under FSL the abstraction builds two FLIRT (basal reg + the contrast
@@ -152,10 +152,10 @@ def test_venous_ct_fsl_construction(
     assert (contrast, "out_file", "in_file") in _incoming(wf, subtraction)
 
     apply_xfm = next(n for n in wf._graph.nodes() if _iface(n) == "ApplyXFM")
-    assert apply_xfm.inputs.out_file == "r-veins_ct_inskull.nii.gz"
+    assert apply_xfm.inputs.out_file == "r-ct_angiography_inskull.nii.gz"
 
 
-def test_venous_ct_synth_falls_back_to_ants(
+def test_ct_angiography_synth_falls_back_to_ants(
     subject_config, global_config, make_input_dir, make_file
 ):
     """SynthMorph underperforms on CT, so a SYNTH config builds the ANTS graph
@@ -168,12 +168,12 @@ def test_venous_ct_synth_falls_back_to_ants(
     assert "FLIRT" not in ifaces
 
 
-def test_venous_ct_test_run_segment_override(
+def test_ct_angiography_test_run_segment_override(
     subject_config, global_config, make_input_dir, make_file
 ):
     """test_run unconditionally drops the endocranium segmentation to the tool
     baseline (iteration 2, oversampling 1.0) even over an explicit user value."""
-    section = subject_config[DataInputList.VENOUS_CT]
+    section = subject_config[DataInputList.CT_ANGIOGRAPHY]
     section["segment_endocranium_iteration"] = "10"
     section["segment_endocranium_oversampling"] = "3.0"
     wf = _build(

@@ -52,7 +52,7 @@ class SlicerExportWorker(QRunnable):
             DataInputList.VENOUS_MR, "vein_segment_threshold"
         )
         vein_threshold_ct = self.config.getfloat_safe(
-            DataInputList.VENOUS_CT, "vein_segment_threshold"
+            DataInputList.CT_ANGIOGRAPHY, "vein_segment_threshold"
         )
         dti_threshold = self.config.getfloat_safe(
             DataInputList.DTI, "tractography_threshold"

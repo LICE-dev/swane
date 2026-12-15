@@ -520,13 +520,13 @@ def build_catalog(profile) -> list:
         )
     )
 
-    # --- venous CT: baseline + one-sided opacifications, to test the sum ------
-    # The venous CT workflow reconstructs the opacified sinuses by combining a
+    # --- CT angiography: baseline + one-sided opacifications, to test the sum ------
+    # The CT angiography workflow reconstructs the opacified sinuses by combining a
     # non-contrast baseline with contrast scans.  Here the two contrast scans
     # opacify the dural sinuses on ONE side each (right, then left), so summing
     # baseline + right + left must recover bilateral opacification - and a bug
     # that drops one addend leaves a visibly one-sided result.  No arteries are
-    # modelled (the phantom's vasculature is venous only).  VENOUS_CT4 is left
+    # modelled (the phantom's vasculature is venous only).  CT_ANGIOGRAPHY4 is left
     # empty on purpose.
     def _ct_spec(name, side_override=None):
         return SequenceSpec(
@@ -545,22 +545,22 @@ def build_catalog(profile) -> list:
         )
 
     OPACIFIED_HU = 260  # contrast-filled sinus lumen
-    venous_ct_specs = [
-        ("venous_ct", 13, "Venous CT baseline (no contrast)", None),
+    ct_angiography_specs = [
+        ("ct_angiography", 13, "CT angiography baseline (no contrast)", None),
         (
-            "venous_ct2",
+            "ct_angiography2",
             14,
-            "Venous CT right-sided opacification",
+            "CT angiography right-sided opacification",
             {"R": {TC.VENOUS_SINUS: OPACIFIED_HU}},
         ),
         (
-            "venous_ct3",
+            "ct_angiography3",
             15,
-            "Venous CT left-sided opacification",
+            "CT angiography left-sided opacification",
             {"L": {TC.VENOUS_SINUS: OPACIFIED_HU}},
         ),
     ]
-    for i, (name, number, desc, override) in enumerate(venous_ct_specs):
+    for i, (name, number, desc, override) in enumerate(ct_angiography_specs):
         entries.append(
             SeriesEntry(
                 input_name=name,

@@ -923,7 +923,7 @@ def load_vein(
             "color": [0, 0, 1],
         },
         "ct": {
-            "file_name": "r-veins_ct_inskull",
+            "file_name": "r-ct_angiography_inskull",
             "threshold": vein_threshold_ct,
             "color": [0, 0, 1],
         },

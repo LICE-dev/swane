@@ -74,29 +74,29 @@ class DataInputList(Enum):
         # workflow_name=VENOUS.name,
         parent_input="VENOUS_MR",
     )
-    VENOUS_CT = DataInput(
-        name="venous_ct",
-        label="Venous CT",
-        tooltip='Load non contrast scan here and contrast scans in subsequent "Venous CT - contrast" slots',
+    CT_ANGIOGRAPHY = DataInput(
+        name="ct_angiography",
+        label="Non-contrast CT",
+        tooltip='Load the non-contrast scan here and the contrast-enhanced scans in the subsequent "CT angiography" slots',
         optional=True,
         image_modality=[ImageModality.CT, ImageModality.XA],
     )
-    VENOUS_CT2 = DataInput(
-        name=VENOUS_CT.name + "2",
-        label="Venous CT - Contrast",
-        parent_input="VENOUS_CT",
+    CT_ANGIOGRAPHY2 = DataInput(
+        name=CT_ANGIOGRAPHY.name + "2",
+        label="CT angiography 1",
+        parent_input="CT_ANGIOGRAPHY",
         image_modality=[ImageModality.CT, ImageModality.XA],
     )
-    VENOUS_CT3 = DataInput(
-        name=VENOUS_CT.name + "3",
-        label="Venous CT - Contrast",
-        parent_input="VENOUS_CT",
+    CT_ANGIOGRAPHY3 = DataInput(
+        name=CT_ANGIOGRAPHY.name + "3",
+        label="CT angiography 2",
+        parent_input="CT_ANGIOGRAPHY",
         image_modality=[ImageModality.CT, ImageModality.XA],
     )
-    VENOUS_CT4 = DataInput(
-        name=VENOUS_CT.name + "4",
-        label="Venous CT - Contrast",
-        parent_input="VENOUS_CT",
+    CT_ANGIOGRAPHY4 = DataInput(
+        name=CT_ANGIOGRAPHY.name + "4",
+        label="CT angiography 3",
+        parent_input="CT_ANGIOGRAPHY",
         image_modality=[ImageModality.CT, ImageModality.XA],
     )
     DTI = DataInput(

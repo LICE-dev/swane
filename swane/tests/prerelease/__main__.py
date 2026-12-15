@@ -139,7 +139,7 @@ def build_parser() -> argparse.ArgumentParser:
     behaviour.add_argument(
         "--slicer",
         default=os.environ.get("SWANE_SLICER_PATH", ""),
-        help="path to the Slicer executable, needed by the venous CT passes "
+        help="path to the Slicer executable, needed by the CT angiography passes "
         "(default: whatever the user's ~/.SWANe configuration records)",
     )
     behaviour.add_argument(

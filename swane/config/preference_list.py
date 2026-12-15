@@ -355,7 +355,7 @@ WF_PREFERENCES[category]["erode_kernel_size"] = PreferenceEntry(
     suffix="mm",
     range=[1, 20],
 )
-category = DataInputList.VENOUS_CT
+category = DataInputList.CT_ANGIOGRAPHY
 WF_PREFERENCES[category] = {}
 WF_PREFERENCES[category]["skull_threshold"] = PreferenceEntry(
     input_type=InputTypes.INT,

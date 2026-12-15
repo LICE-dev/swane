@@ -70,7 +70,7 @@ def compute_centres(model) -> dict:
 
     sinus = model.labels == TC.VENOUS_SINUS
     # Same hemisphere split the phantom generator itself uses to opacify
-    # venous_ct2/venous_ct3 one side each (world x > 0 = right; see
+    # ct_angiography2/ct_angiography3 one side each (world x > 0 = right; see
     # helpers/phantom/sequences.py:_apply_side_override), so the L/R ground
     # truth matches how the phantom was actually built.
     wx = world_x_ras(sinus.shape, model.affine)

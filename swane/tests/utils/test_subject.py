@@ -100,6 +100,51 @@ class TestSubjectFolders:
         )
 
 
+class TestLegacyDicomFolderMigration:
+    """Subjects created before the CT angiography rename keep their DICOM."""
+
+    @pytest.fixture
+    def subject(self, global_config, dependency_manager):
+        subject = Subject(global_config, dependency_manager)
+        assert subject.create_new_subject_dir("subj_legacy") == SubjectRet.ValidFolder
+        return subject
+
+    def test_legacy_folders_are_renamed_on_load(self, subject):
+        root = subject.dicom_folder()
+        for old in Subject.LEGACY_DICOM_FOLDERS:
+            os.makedirs(os.path.join(root, old), exist_ok=True)
+            open(os.path.join(root, old, "IM1"), "w").close()
+
+        assert subject.load(subject.folder) == SubjectRet.ValidFolder
+
+        for old, new in Subject.LEGACY_DICOM_FOLDERS.items():
+            assert not os.path.exists(os.path.join(root, old))
+            assert os.path.isfile(os.path.join(root, new, "IM1"))
+
+    def test_migration_is_idempotent(self, subject):
+        root = subject.dicom_folder()
+        os.makedirs(os.path.join(root, "venous_ct"), exist_ok=True)
+
+        assert subject.migrate_legacy_dicom_folders() == ["venous_ct"]
+        assert subject.migrate_legacy_dicom_folders() == []
+        assert os.path.isdir(os.path.join(root, "ct_angiography"))
+
+    def test_existing_new_folder_is_never_overwritten(self, subject):
+        root = subject.dicom_folder()
+        os.makedirs(os.path.join(root, "venous_ct"), exist_ok=True)
+        os.makedirs(os.path.join(root, "ct_angiography"), exist_ok=True)
+        open(os.path.join(root, "ct_angiography", "keep"), "w").close()
+
+        assert subject.migrate_legacy_dicom_folders() == []
+        assert os.path.isdir(os.path.join(root, "venous_ct"))
+        assert os.path.isfile(os.path.join(root, "ct_angiography", "keep"))
+
+    def test_legacy_names_match_current_input_names(self):
+        for old, new in Subject.LEGACY_DICOM_FOLDERS.items():
+            assert old.replace("venous_ct", "ct_angiography") == new
+            assert new in {d.value.name for d in DataInputList}
+
+
 def _write_legacy_result(monkeypatch, node_dir, module_name):
     """Write a node result pickling a class of ``module_name``, then make that
     module disappear, as a SWANe release that moved the interface would."""

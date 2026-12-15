@@ -152,7 +152,7 @@ AXES = (
     # capability check at all (build_plan only gates axes a pass explicitly
     # sets), building antspynet nodes on a host without the package. Pinning it
     # everywhere puts every pass back under the gate -- the same reasoning as
-    # venous_ct_slicer's registration_engine below.
+    # ct_angiography_slicer's registration_engine below.
     Axis(
         name="deskull_engine",
         scope=GLOBAL,
@@ -317,23 +317,23 @@ AXES = (
         gates={"0.4": "fsl", "0.25": "fsl"},
         needs_input=DIL.VENOUS_MR,
     ),
-    # ---- venous CT ----------------------------------------------------------
+    # ---- CT angiography ----------------------------------------------------------
     Axis(
-        name="venous_ct_contrasts",
+        name="ct_angiography_contrasts",
         scope=SHAPE,
         values=("1", "2"),
         gates={"1": "slicer", "2": "slicer"},
-        needs_input=DIL.VENOUS_CT,
+        needs_input=DIL.CT_ANGIOGRAPHY,
         note="baseline + 1 or 2 contrast phases, summed by the workflow",
     ),
     Axis(
         name="skull_threshold",
         scope=SUBJECT,
-        section=DIL.VENOUS_CT,
+        section=DIL.CT_ANGIOGRAPHY,
         option="skull_threshold",
         values=("-1", "1500"),
         gates={"-1": "slicer", "1500": "slicer"},
-        needs_input=DIL.VENOUS_CT,
+        needs_input=DIL.CT_ANGIOGRAPHY,
         note="-1 selects the automatic threshold",
     ),
     # ---- SEEG CT ------------------------------------------------------------
@@ -634,23 +634,23 @@ PASSES = (
         },
     ),
     PassSpec(
-        name="venous_ct_slicer",
+        name="ct_angiography_slicer",
         description=(
-            "Venous CT through the Slicer-backed endocranium segmentation: "
+            "CT angiography through the Slicer-backed endocranium segmentation: "
             "both contrast-phase counts and both skull-threshold modes."
         ),
-        inputs=(DIL.T13D, DIL.VENOUS_CT),
+        inputs=(DIL.T13D, DIL.CT_ANGIOGRAPHY),
         values={
             "freesurfer_step": "DISABLED",
             "deskull_engine": "BET",
             "registration_engine": "FSL",
-            "venous_ct_contrasts": "2",
+            "ct_angiography_contrasts": "2",
             "skull_threshold": "-1",
         },
     ),
-    # The ANTS counterpart of venous_ct_slicer: before Phase 2, venous_ct's
+    # The ANTS counterpart of ct_angiography_slicer: before Phase 2, ct_angiography's
     # registration was FSL-pinned regardless of ``registration_engine``, so
-    # leaving that axis unset here was harmless. Phase 2 routed venous_ct
+    # leaving that axis unset here was harmless. Phase 2 routed ct_angiography
     # through the engine-following abstraction (ANTS by default), which made
     # the unset axis silently ride the raw config default with NO capability
     # check at all (build_plan only gates/downgrades axes a pass explicitly
@@ -659,20 +659,20 @@ PASSES = (
     # instead of riding an unchecked default -- unlike structural_ants, a
     # downgrade here does not need a _PASS_REQUIREMENTS skip, since this pass
     # is not just an ANTS pin: it is also the only one exercising
-    # venous_ct_contrasts=1 / skull_threshold=1500.
+    # ct_angiography_contrasts=1 / skull_threshold=1500.
     PassSpec(
-        name="venous_ct_fixed_threshold",
+        name="ct_angiography_fixed_threshold",
         description=(
-            "Venous CT with a single contrast phase and a fixed skull "
+            "CT angiography with a single contrast phase and a fixed skull "
             "threshold, forcing the ANTs backend -- the explicit ANTS twin "
-            "of venous_ct_slicer's FSL registration."
+            "of ct_angiography_slicer's FSL registration."
         ),
-        inputs=(DIL.T13D, DIL.VENOUS_CT),
+        inputs=(DIL.T13D, DIL.CT_ANGIOGRAPHY),
         values={
             "freesurfer_step": "DISABLED",
             "deskull_engine": "ANTSPYNET",
             "registration_engine": "ANTS",
-            "venous_ct_contrasts": "1",
+            "ct_angiography_contrasts": "1",
             "skull_threshold": "1500",
         },
     ),
@@ -1031,7 +1031,7 @@ PASSES = (
     ),
     # SynthMorph/SynthStrip coverage for the venous MR chain: venous_mr_workflow
     # uses SynthStrip (deskull) and SynthMorph (vein registration to reference).
-    # (Venous CT and SEEG CT deliberately stay on FLIRT, so they need no synth
+    # (CT angiography and SEEG CT deliberately stay on FLIRT, so they need no synth
     # pass.) Needs the SynthMorph RAM floor, so it is skipped on smaller hosts.
     PassSpec(
         name="venous_mr_synth",
@@ -1235,8 +1235,8 @@ _PASS_REQUIREMENTS = {
     "func_map_synthmorph": ("synth_morph",),
     "venous_mr_synth": ("synth_morph",),
     "dti_synthmorph": ("synth_morph", "xtract"),
-    "venous_ct_slicer": ("slicer",),
-    "venous_ct_fixed_threshold": ("slicer",),
+    "ct_angiography_slicer": ("slicer",),
+    "ct_angiography_fixed_threshold": ("slicer",),
     # Matches the axis gate above: without synth_seg's RAM/version floor,
     # freesurfer_step would otherwise silently downgrade SYNTHSEG->DISABLED
     # (the first ungated axis value _safe_value finds), turning this pass into

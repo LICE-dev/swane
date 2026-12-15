@@ -1,4 +1,4 @@
-"""Regression tests for ``MainWorkflow.launch_venous_ct_analysis`` non-contrast CT sink."""
+"""Regression tests for ``MainWorkflow.launch_ct_angiography_analysis`` non-contrast CT sink."""
 
 import os
 from unittest.mock import MagicMock
@@ -18,10 +18,10 @@ from swane.utils.SubjectInputStateList import (
 )
 
 
-def _build_main_for_venous_ct(tmp_path, monkeypatch, engine):
+def _build_main_for_ct_angiography(tmp_path, monkeypatch, engine):
     subject_dir = tmp_path / "subject"
     dicom_dir = subject_dir / "dicom"
-    for name in ("venous_ct", "venous_ct2"):
+    for name in ("ct_angiography", "ct_angiography2"):
         (dicom_dir / name).mkdir(parents=True)
 
     slicer_exe = tmp_path / "Slicer"
@@ -36,12 +36,17 @@ def _build_main_for_venous_ct(tmp_path, monkeypatch, engine):
     )
 
     inputs = SubjectInputStateList(str(dicom_dir), global_config)
-    for key in (DIL.VENOUS_CT, DIL.VENOUS_CT2, DIL.VENOUS_CT3, DIL.VENOUS_CT4):
+    for key in (
+        DIL.CT_ANGIOGRAPHY,
+        DIL.CT_ANGIOGRAPHY2,
+        DIL.CT_ANGIOGRAPHY3,
+        DIL.CT_ANGIOGRAPHY4,
+    ):
         inputs.setdefault(key, SubjectInputState())
-    inputs[DIL.VENOUS_CT].loaded = True
-    inputs[DIL.VENOUS_CT].volumes = 1
-    inputs[DIL.VENOUS_CT2].loaded = True
-    inputs[DIL.VENOUS_CT2].volumes = 1
+    inputs[DIL.CT_ANGIOGRAPHY].loaded = True
+    inputs[DIL.CT_ANGIOGRAPHY].volumes = 1
+    inputs[DIL.CT_ANGIOGRAPHY2].loaded = True
+    inputs[DIL.CT_ANGIOGRAPHY2].volumes = 1
 
     monkeypatch.setattr(global_config, "get_slicer_path", lambda: str(slicer_exe))
     monkeypatch.setattr(
@@ -74,24 +79,24 @@ def _build_main_for_venous_ct(tmp_path, monkeypatch, engine):
     main.t1 = t1
     main.add_nodes([t1])
 
-    main.launch_venous_ct_analysis()
+    main.launch_ct_angiography_analysis()
     return main
 
 
-def test_venous_ct_sinks_noncontrast_ct_with_deterministic_filename(
+def test_ct_angiography_sinks_noncontrast_ct_with_deterministic_filename(
     tmp_path, monkeypatch
 ):
     """Both veins and basal outputs are sunk, and basal is renamed to r-ct_noncontrast.nii.gz."""
-    main = _build_main_for_venous_ct(tmp_path, monkeypatch, engine="ANTS")
+    main = _build_main_for_ct_angiography(tmp_path, monkeypatch, engine="ANTS")
 
-    basal_sink = main.venous_ct.get_node("SaveResults_outputnode_basal")
-    veins_sink = main.venous_ct.get_node("SaveResults_outputnode_veins")
+    basal_sink = main.ct_angiography.get_node("SaveResults_outputnode_basal")
+    veins_sink = main.ct_angiography.get_node("SaveResults_outputnode_veins")
     assert basal_sink is not None
     assert veins_sink is not None
     assert basal_sink.inputs.container == "results"
 
-    outputnode = main.venous_ct.get_node("outputnode")
-    edge = main.venous_ct._graph.get_edge_data(outputnode, basal_sink)
+    outputnode = main.ct_angiography.get_node("outputnode")
+    edge = main.ct_angiography._graph.get_edge_data(outputnode, basal_sink)
     assert edge is not None
     assert ("basal", "@file") in edge["connect"]
 

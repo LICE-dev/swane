@@ -23,12 +23,12 @@ from swane.nipype_pipeline.interfaces.utils import (
 )
 
 
-def venous_ct_workflow(
+def ct_angiography_workflow(
     name: str,
-    venous_ct_dir: str,
+    ct_angiography_dir: str,
     config: SectionProxy,
     synth_config: SectionProxy,
-    venous2_ct_dir: list,
+    contrast_ct_dir: list,
     slicer_path: str,
     slicer_module_paths: list = None,
     base_dir: str = "/",
@@ -43,13 +43,13 @@ def venous_ct_workflow(
     ----------
     name : str
         The workflow name.
-    venous_ct_dir : path
+    ct_angiography_dir : path
         The directory path of the no contrast scan DICOM files.
     config: SectionProxy
         workflow settings.
     synth_config: SectionProxy
         FreeSurfer Synth tools settings (drives the registration engine).
-    venous2_ct_dir : list
+    contrast_ct_dir : list
         A list of directory paths of the contrast scans DICOM files.
     slicer_path: path
         Path to 3D Slicer executable
@@ -106,7 +106,7 @@ def venous_ct_workflow(
     # NODE 1: Conversion dicom -> nifti
     veins_conv = Node(CustomDcm2niix(), name="veins_ct_conv")
     veins_conv.long_name = "Non-contrast scan %s"
-    veins_conv.inputs.source_dir = venous_ct_dir
+    veins_conv.inputs.source_dir = ct_angiography_dir
     veins_conv.inputs.bids_format = False
     veins_conv.inputs.out_filename = "veins"
     veins_conv.inputs.name_conflicts = 1
@@ -129,7 +129,7 @@ def venous_ct_workflow(
         iterfield=["source_dir"],
     )
     veins2_conv.long_name = "Contrast scans %s"
-    veins2_conv.inputs.source_dir = venous2_ct_dir
+    veins2_conv.inputs.source_dir = contrast_ct_dir
     veins2_conv.inputs.bids_format = False
 
     # NODE 4: Orienting in radiological convention
@@ -285,7 +285,7 @@ def venous_ct_workflow(
         registration=basal_2_ref,
         moving=[veins_rescale, "out_file"],
         reference=[inputnode, "reference_brain"],
-        out_file="r-veins_ct_inskull.nii.gz",
+        out_file="r-ct_angiography_inskull.nii.gz",
         non_linear=False,
     )
 

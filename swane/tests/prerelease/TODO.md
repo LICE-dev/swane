@@ -35,7 +35,7 @@ graph-*construction* coverage it also tracked lives in `nipype_pipeline/matrix/`
 - **CPU/GPU tractography split**: `dti_tractography` (CPU baseline, always runs)
   + `dti_tractography_gpu` (needs a GPU), so a CUDA box exercises both.
 - **Synth in every workflow that uses it** (except fMRI, which avoids synth by
-  design; venous_ct/seeg use FLIRT by design): `func_map_synthmorph`,
+  design; ct_angiography/seeg use FLIRT by design): `func_map_synthmorph`,
   `dti_synthmorph`, `venous_mr_synth`, and `structural_synthmorph` with flat1.
 - **recon-all RAM split**: `freesurfer_reconall` (classic ~5 GB) +
   `freesurfer_reconall_synth` (FS v8 synth ~20 GB), so a big box tests both.
@@ -142,7 +142,7 @@ First complete run of the whole plan in one go, overnight (19 run, 2 skipped
 `--checks-only` pass (execution + integrity + full anatomical plausibility,
 ground truth rebuilt) came back green for **16 of 19** passes: `structural_fsl`,
 `structural_alt_settings`, `structural_synthstrip`, `structural_synthmorph`,
-`venous_ct_slicer`, `venous_ct_fixed_threshold`, `func_map_synthseg`,
+`ct_angiography_slicer`, `ct_angiography_fixed_threshold`, `func_map_synthseg`,
 `func_map_no_freesurfer`, `func_map_synthmorph`, `dti_classic`,
 `fmri_task_and_rest`, `fmri_alt_settings`, `venous_mr_detection_modes`,
 `venous_mr_second_phase`, `venous_mr_synth`, `freesurfer_autorecon_pial`. This
@@ -220,26 +220,26 @@ through those channels (exactly what `_prerun_check` does) crashed with
 `AttributeError: 'DummyHandler' object has no attribute 'level'`. Fixed to
 reuse one instance and assert it is actually gone afterward.
 
-### Venous CT bilateral reconstruction now checked per hemisphere
+### CT angiography bilateral reconstruction now checked per hemisphere
 `checks.py`'s only venous check was a combined centre-of-mass (`_check_feature`,
-`veins.position`), which a one-sided reconstruction can pass: losing one
-addend (`venous_ct2` right, or `venous_ct3` left, see `catalog.py`) only
+`ct_angiography.position`), which a one-sided reconstruction can pass: losing one
+addend (`ct_angiography2` right, or `ct_angiography3` left, see `catalog.py`) only
 nudges the overall centroid rather than zeroing it out. `GroundTruth.build()`
 now also splits the phantom's `venous_sinus` mask into `venous_sinus_L`/`_R`
 by world x sign (same convention the phantom generator itself uses to
-one-side-opacify `venous_ct2`/`venous_ct3`, see
+one-side-opacify `ct_angiography2`/`ct_angiography3`, see
 `helpers/phantom/sequences.py:_apply_side_override`). A new
-`_check_venous_ct_bilateral()` reads the FINAL registered result (`r-veins*`,
+`_check_ct_angiography_bilateral()` reads the FINAL registered result (`r-ct_angiography*`,
 on the reference/T1 grid) and counts above-half-max voxels on each side using
 THAT image's own affine for the world x split -- not the phantom's native
 grid -- so it is correct however registration reoriented the data. Gated on
-`"venous_ct" in result.inputs`, so it does not fire for the venous MR passes
-(different, non-bilateral reconstruction). `veins.bilateral_left` /
-`veins.bilateral_right`, both severity `error`: a dropped addend now fails
+`"ct_angiography" in result.inputs`, so it does not fire for the venous MR passes
+(different, non-bilateral reconstruction). `ct_angiography.bilateral_left` /
+`ct_angiography.bilateral_right`, both severity `error`: a dropped addend now fails
 the pass outright rather than only warning. Verified against real sweep
-results (`venous_ct_slicer`, `venous_ct_fixed_threshold`): both sides detected
+results (`ct_angiography_slicer`, `ct_angiography_fixed_threshold`): both sides detected
 on the good data; zeroing the left hemisphere of a copy reproduces exactly
-the "dropped addend" failure (`veins.bilateral_left` -> 0 voxels, fails).
+the "dropped addend" failure (`ct_angiography.bilateral_left` -> 0 voxels, fails).
 
 ### CPU vs GPU tractography equivalence: Dice on tracts, numeric on waytotal
 New `checks.check_cpu_gpu_equivalence(cpu_result, gpu_result)`, called once

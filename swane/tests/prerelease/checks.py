@@ -170,7 +170,7 @@ EXPECTED_RESULT_HINTS = {
     DIL.ASL: ("asl",),
     DIL.PET: ("pet",),
     DIL.VENOUS_MR: ("vein", "venous"),
-    DIL.VENOUS_CT: ("vein", "venous"),
+    DIL.CT_ANGIOGRAPHY: ("ct_angiography",),
     DIL.SEEG_CT: ("electrode", "seeg"),
     DIL.DTI: ("fa",),
     DIL.FMRI_0: ("fmri_0", "cluster"),
@@ -788,7 +788,7 @@ def _check_fmri_task_location(result, files: list, truth: GroundTruth) -> list:
     For every contrast, the lowest-threshold registered cluster map (the
     largest suprathreshold set) is graded on two counts: the share of its
     voxels in the expected hemisphere (judged on the result's own affine, as
-    ``_check_venous_ct_bilateral`` does), and the distance of its centre of
+    ``_check_ct_angiography_bilateral`` does), and the distance of its centre of
     mass from the phantom's precentral cortex on that side. Both are
     properties of the phantom, so they hold on every platform and fMRI engine,
     unlike exact voxel counts, which drift with the floating-point arithmetic
@@ -1070,7 +1070,8 @@ def _check_plausibility(result, files: list, truth: GroundTruth) -> list:
     checks.extend(_check_registration(result, files, centre))
     checks.extend(_check_fa(files, truth))
     checks.extend(_check_feature(files, truth, "veins", "venous_sinus"))
-    checks.extend(_check_venous_ct_bilateral(result, files, truth))
+    checks.extend(_check_feature(files, truth, "ct_angiography", "venous_sinus"))
+    checks.extend(_check_ct_angiography_bilateral(result, files, truth))
     checks.extend(_check_feature(files, truth, "seeg", "seeg"))
     checks.extend(_check_fmri_task_location(result, files, truth))
     checks.extend(_check_fmri_resting_networks(result, files, truth))
@@ -1317,12 +1318,12 @@ def _check_feature(files: list, truth: GroundTruth, token: str, truth_key: str) 
     return checks
 
 
-def _check_venous_ct_bilateral(result, files: list, truth: GroundTruth) -> list:
-    """The venous CT reconstruction must recover BOTH opacified sinus sides.
+def _check_ct_angiography_bilateral(result, files: list, truth: GroundTruth) -> list:
+    """The CT angiography reconstruction must recover BOTH opacified sinus sides.
 
-    The workflow sums a non-contrast baseline (``venous_ct``) with two
-    one-sided contrast acquisitions -- ``venous_ct2`` opacifies the right
-    dural sinuses, ``venous_ct3`` the left (see
+    The workflow sums a non-contrast baseline (``ct_angiography``) with two
+    one-sided contrast acquisitions -- ``ct_angiography2`` opacifies the right
+    dural sinuses, ``ct_angiography3`` the left (see
     ``helpers/phantom/catalog.py``) -- so a correct reconstruction is
     opacified on both sides. A bug that drops one addend collapses the result
     to one-sided opacification, which the combined centre-of-mass check in
@@ -1337,7 +1338,7 @@ def _check_venous_ct_bilateral(result, files: list, truth: GroundTruth) -> list:
     grid, so this is correct regardless of how registration reoriented the
     data.
     """
-    if "venous_ct" not in result.inputs:
+    if "ct_angiography" not in result.inputs:
         return []
     if "venous_sinus_L" not in truth.centres or "venous_sinus_R" not in truth.centres:
         return []
@@ -1345,7 +1346,7 @@ def _check_venous_ct_bilateral(result, files: list, truth: GroundTruth) -> list:
         p
         for p in files
         if os.path.basename(p).lower().startswith("r-")
-        and "vein" in os.path.basename(p).lower()
+        and "ct_angiography" in os.path.basename(p).lower()
     ]
     if not candidates:
         return []
@@ -1353,7 +1354,7 @@ def _check_venous_ct_bilateral(result, files: list, truth: GroundTruth) -> list:
     img, data = _load(candidates[0])
     positive = data > (np.nanmax(data) * 0.5 if np.isfinite(data).any() else 0)
     if not positive.any():
-        return []  # already flagged by veins.detected in _check_feature
+        return []  # already flagged by ct_angiography.detected in _check_feature
 
     world_x = _world_x_ras(positive.shape, img.affine)
     checks = []
@@ -1361,7 +1362,7 @@ def _check_venous_ct_bilateral(result, files: list, truth: GroundTruth) -> list:
         count = int((positive & hemi).sum())
         checks.append(
             CheckResult(
-                "veins.bilateral_%s" % side,
+                "ct_angiography.bilateral_%s" % side,
                 count > 0,
                 "%d voxel(s) above half-max on the %s side" % (count, side),
             )

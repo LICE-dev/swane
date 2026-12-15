@@ -271,7 +271,7 @@ class TestGetRegistrationNodeRegisteredAndMapMoving:
     """The wrapper exposes the moving image resampled into reference space
     (``registered_node``/``registered_field``) for every backend, and
     ``map_moving`` builds the registration as a MapNode iterating the moving
-    image (used by venous_ct's contrast series)."""
+    image (used by ct_angiography's contrast series)."""
 
     def _wrap(self, engine, non_linear=False, is_volumetric=True, map_moving=False):
         from nipype.interfaces.utility import IdentityInterface
@@ -571,7 +571,7 @@ class TestApplyRegistrationNodeSingleField:
 
     def test_linear_boundary_field_also_supported(self):
         """A composed *linear* boundary field takes the same single-field path
-        (venous_ct / seeg_ct resample through one composed affine field)."""
+        (ct_angiography / seeg_ct resample through one composed affine field)."""
         _, _, node = self._apply_single_field(non_linear=False)
         assert _iface(node) == "AntsApplyTransforms"
 
