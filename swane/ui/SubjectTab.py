@@ -1028,9 +1028,16 @@ class SubjectTab(QTabWidget):
             strings.subj_tab_exporting_start, 0, 0, parent=self
         )
         progress.show()
-        self.subject.generate_scene(
-            lambda msg: SubjectTab.slicer_thread_signal(msg, progress)
-        )
+
+        def on_export_message(msg: str):
+            SubjectTab.slicer_thread_signal(msg, progress)
+            if msg == SlicerExportWorker.END_MSG:
+                # Do not rely only on the directory watcher to notice the new
+                # scene: re-sync the Results tab and the load scene button with
+                # the disk, whatever the exit status of Slicer was.
+                self.enable_tab_if_result_dir(on_workflow_running=True)
+
+        self.subject.generate_scene(on_export_message)
         return progress
 
     @staticmethod
