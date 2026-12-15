@@ -208,10 +208,11 @@ This project includes subsection derived from other software, which licenses can
 - Progress messages while the processing modules load and while templates, antspynet models and the dipy atlas are downloaded at workflow generation.
 - SWANe icon in the Linux taskbar/dock and Linux desktop entry.
 - Link to the FreeSurfer recon-all log in the subject log folder.
-- Venous CT: the non-contrast CT registered to the T1w reference (`r-ct_noncontrast`) is saved in the results and shown in 3D Slicer.
+- CT angiography: the non-contrast CT registered to the T1w reference (`r-ct_noncontrast`) is saved in the results and shown in 3D Slicer.
 
 #### Changed
 
+- **Venous CT** renamed to **CT angiography**: the input slots are now "Non-contrast CT" and "CT angiography 1/2/3". The `venous_ct*` DICOM folders of existing subjects are renamed to `ct_angiography*` on load; the registered result is now `r-ct_angiography_inskull` (was `r-veins_ct_inskull`); the CT workflow preferences of existing subjects are reset to their defaults.
 - **Python requirement**: from >=3.10 to >=3.12.
 - **FSL requirement**: from >=6.0.6 to >=6.0.7.8.
 - **FSL** is now a **recommended** dependency: SWANe runs all the analyses except the Resting State fMRI with the new default processing engines, which do not need FSL. The FSL engines can still be selected when FSL is installed; a stored FSL engine choice falls back to the default if FSL is not detected.
@@ -227,7 +228,7 @@ This project includes subsection derived from other software, which licenses can
 - ANTs registration RAM requirement lowered to 4 GB.
 - **Resting State fMRI** always runs on FSL MELODIC. The *Melodic dimensionality* preference is renamed **Independent Components to estimate** (existing configurations are migrated automatically).
 - **Resting State fMRI with ICA-AROMA**: decomposition and denoising use the data before the temporal high-pass filter, which is applied after denoising.
-- Venous CT and Stereo-EEG CT registrations follow the selected registration engine.
+- CT angiography and Stereo-EEG CT registrations follow the selected registration engine.
 - *FLIRT between modalities cost function* (ASL/PET) is used only with the FSL registration engine.
 - Preferences that cannot be used with the selected engines are hidden or disabled, with a tooltip explaining why.
 - Faster startup: dependency checks and processing modules are loaded in background.
@@ -282,7 +283,7 @@ This project includes subsection derived from other software, which licenses can
 
 #### Added
 
-- **Venous CT Workflow**
+- **CT Angiography Workflow**
 - **Stereo-EEG CT Workflow**
 - **Resting State fMRI Workflow**
 - information window for running and completed workflow steps

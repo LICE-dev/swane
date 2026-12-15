@@ -641,7 +641,7 @@ def _tube_ras(shape, affine, curve_ras, curve_radii, tangents=None, dir_out=None
 def _build_venous_sinuses(brain, zooms, affine):
     """Dural venous sinuses: superior sagittal + transverse, in RAS mm.
 
-    Enough for the venous MR/CT workflows to have a hyperintense/hyperdense
+    Enough for the venous MR / CT angiography workflows to have a hyperintense/hyperdense
     vessel to segment; not an anatomically exact sinus tree.
     """
     from scipy import ndimage as ndi

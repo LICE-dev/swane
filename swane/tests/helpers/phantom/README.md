@@ -67,8 +67,8 @@ carries no external, licence-restricted content.
   (anatomic + angiographic) for the one-series path; `venous_mr_split_anat` and
   `venous_mr_split_angio` carry the same two phases as separate single-volume
   series for the two-series path.  `venous_mr2` has no folder by default.
-- **Venous CT**: a non-contrast `venous_ct` baseline plus `venous_ct2` /
-  `venous_ct3` opacifying the sinuses on one side each, so the workflow's
+- **CT angiography**: a non-contrast `ct_angiography` baseline plus `ct_angiography2` /
+  `ct_angiography3` opacifying the sinuses on one side each, so the workflow's
   subtract-then-sum reconstruction can be checked (a dropped addend shows).
 
 ## Caching

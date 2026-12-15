@@ -19,6 +19,7 @@ from swane.tests.prerelease.checks import (
     _check_fmri_resting_networks,
     _check_fmri_task_location,
     _check_no_mapnode_subfolder,
+    _check_registration,
     GroundTruth,
     RESULTS_DIR,
     WARNING,
@@ -366,3 +367,28 @@ def test_results_in_a_mapnode_subfolder_fail(tmp_path):
     bad = _check_no_mapnode_subfolder(str(tmp_path), [str(flat), str(nested)])
     assert not bad.passed
     assert "_fmri_0_cluster_t3_1_to_ref_ants_apply0" in bad.detail
+
+
+def _write_image(path, centre_x: float) -> None:
+    """A tiny image with one bright voxel at ``centre_x`` (voxel units)."""
+    data = np.zeros((20, 20, 20), dtype=np.float32)
+    data[int(centre_x), 10, 10] = 100
+    path.parent.mkdir(parents=True, exist_ok=True)
+    nib.save(nib.Nifti1Image(data, np.eye(4)), str(path))
+
+
+def test_registration_check_ignores_the_ct_angiography_derived_map(tmp_path):
+    """``r-ct_angiography_inskull`` is a vessel map, not the resampled CT: its
+    centre of mass must not be compared with the converted non-contrast CT."""
+    _write_image(tmp_path / "wf" / "ct_angiography" / "veins_ct_conv" / "c.nii.gz", 4)
+    registered = tmp_path / RESULTS_DIR / "r-ct_angiography_inskull.nii.gz"
+    _write_image(registered, 18)
+    result = PassResult(
+        name="ct_angiography_slicer",
+        subject_dir=str(tmp_path),
+        inputs=["t13d", "ct_angiography"],
+    )
+
+    checks = _check_registration(result, [str(registered)], np.array([10.0, 10, 10]))
+
+    assert checks == []

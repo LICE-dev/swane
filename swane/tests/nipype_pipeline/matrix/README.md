@@ -56,7 +56,7 @@ structural `../workflows/` tests.
 | `test_freesurfer_matrix` | `freesurfer_workflow` | step enum, hippo/amygdala, Synth recon-all |
 | `test_func_map_matrix` | `func_map_workflow` (ASL/PET) | FreeSurfer step × asymmetry index |
 | `test_venous_mr_matrix` | `venous_mr_workflow` | single/two series, detection mode, Synth backend |
-| `test_venous_ct_matrix` | `venous_ct_workflow` | contrast series count, skull threshold |
+| `test_ct_angiography_matrix` | `ct_angiography_workflow` | contrast series count, skull threshold |
 | `test_seeg_ct_matrix` | `seeg_ct_workflow` | electrode threshold, erosion kernel |
 | `test_flat1_matrix` | `flat1_workflow` | FSL vs SynthMorph vs ANTs backend; Atropos posterior threshold |
 | `test_dti_matrix` | `dti_preproc_workflow` | **CUDA on/off**, eddy backend, CPU core-limit, tractography (needs FSL data) |

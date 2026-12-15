@@ -4,7 +4,14 @@ Overview of 89 construction scenarios across 16 workflow families. Each row is o
 
 > Generated from the golden snapshots by `python3 swane/tests/nipype_pipeline/matrix/generate_report.py` — do not edit by hand. Regenerate after refreshing the snapshots (`SWANE_SNAPSHOT_UPDATE=1 pytest .../matrix`).
 
-[dipy_bundle](#dipy-bundle) · [dipy_dti_preproc](#dipy-dti-preproc) · [dti_preproc](#dti-preproc) · [flat1](#flat1) · [fmri_preproc](#fmri-preproc) · [fmri_resting_state](#fmri-resting-state) · [fmri_task](#fmri-task) · [freesurfer](#freesurfer) · [func_map](#func-map) · [linear_reg](#linear-reg) · [nonlinear_reg](#nonlinear-reg) · [ref](#ref) · [seeg_ct](#seeg-ct) · [tractography](#tractography) · [venous_ct](#venous-ct) · [venous_mr](#venous-mr)
+[ct_angiography](#ct-angiography) · [dipy_bundle](#dipy-bundle) · [dipy_dti_preproc](#dipy-dti-preproc) · [dti_preproc](#dti-preproc) · [flat1](#flat1) · [fmri_preproc](#fmri-preproc) · [fmri_resting_state](#fmri-resting-state) · [fmri_task](#fmri-task) · [freesurfer](#freesurfer) · [func_map](#func-map) · [linear_reg](#linear-reg) · [nonlinear_reg](#nonlinear-reg) · [ref](#ref) · [seeg_ct](#seeg-ct) · [tractography](#tractography) · [venous_mr](#venous-mr)
+
+## ct_angiography
+
+| scenario | settings | nodes/edges | commands | GPU |
+|----------|----------|-------------|----------|-----|
+| [ants_backend](snapshots/ct_angiography/ants_backend.txt) | registration_engine=ANTS | 18 / 24 | `dcm2niix`, `niimath`, `slicer_seg_endocranium.py` | — |
+| [fsl_backend](snapshots/ct_angiography/fsl_backend.txt) | registration_engine=FSL | 18 / 24 | `dcm2niix`, `flirt`, `niimath`, `slicer_seg_endocranium.py` | — |
 
 ## dipy_bundle
 
@@ -155,13 +162,6 @@ Overview of 89 construction scenarios across 16 workflow families. Each row is o
 | [cst_real_graph](snapshots/tractography/cst_real_graph.txt) | cuda=false; tract=cst; xtract_data=present | 13 / 21 | `applywarp`, `probtrackx2` | `use_gpu=False` |
 | [cst_real_graph_ants_backend](snapshots/tractography/cst_real_graph_ants_backend.txt) | cuda=false; registration_engine=ANTS; tract=cst; xtract_data=present | 19 / 33 | `probtrackx2` | `use_gpu=False` |
 | [cst_real_graph_test_run](snapshots/tractography/cst_real_graph_test_run.txt) | cuda=false; test_run=True; tract=cst; xtract_data=present | 13 / 21 | `applywarp`, `probtrackx2` | `use_gpu=False` |
-
-## venous_ct
-
-| scenario | settings | nodes/edges | commands | GPU |
-|----------|----------|-------------|----------|-----|
-| [ants_backend](snapshots/venous_ct/ants_backend.txt) | registration_engine=ANTS | 18 / 24 | `dcm2niix`, `niimath`, `slicer_seg_endocranium.py` | — |
-| [fsl_backend](snapshots/venous_ct/fsl_backend.txt) | registration_engine=FSL | 18 / 24 | `dcm2niix`, `flirt`, `niimath`, `slicer_seg_endocranium.py` | — |
 
 ## venous_mr
 

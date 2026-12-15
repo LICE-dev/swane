@@ -36,7 +36,9 @@ from swane.nipype_pipeline.workflows.freesurfer_workflow import freesurfer_workf
 from swane.nipype_pipeline.workflows.flat1_workflow import flat1_workflow
 from swane.nipype_pipeline.workflows.func_map_workflow import func_map_workflow
 from swane.nipype_pipeline.workflows.venous_mr_workflow import venous_mr_workflow
-from swane.nipype_pipeline.workflows.venous_ct_workflow import venous_ct_workflow
+from swane.nipype_pipeline.workflows.ct_angiography_workflow import (
+    ct_angiography_workflow,
+)
 from swane.nipype_pipeline.workflows.dti_preproc_workflow import dti_preproc_workflow
 from swane.nipype_pipeline.workflows.dipy_dti_preproc_workflow import (
     dipy_dti_preproc_workflow,
@@ -87,7 +89,7 @@ class MainWorkflow(CustomWorkflow):
     mdc: CustomWorkflow
     asl: CustomWorkflow
     pet: CustomWorkflow
-    venous_ct: CustomWorkflow
+    ct_angiography: CustomWorkflow
     venous_mr: CustomWorkflow
     fMRI_restingf_state: CustomWorkflow
     fMRI: CustomWorkflow
@@ -155,7 +157,7 @@ class MainWorkflow(CustomWorkflow):
         self.launch_mdc_analysis()
         self.launch_asl_analysis()
         self.launch_pet_analysis()
-        self.launch_venous_ct_analysis()
+        self.launch_ct_angiography_analysis()
         self.launch_venous_mr_analysis()
         self.launch_seeg_ct_analysis()
         self.launch_dti_analysis()
@@ -230,7 +232,7 @@ class MainWorkflow(CustomWorkflow):
         self.is_tractography = self.subject_config.getboolean_safe(
             DIL.DTI, "tractography"
         )
-        # Check if Slicer is installed to allow venous ct segmente_endocranium
+        # Check if Slicer is installed to allow CT angiography segmente_endocranium
         self.is_slicer = self.dependency_manager.is_slicer(self.global_config)
         # Resting state fMRI runs on FSL (MELODIC) only
         self.is_fsl = self.dependency_manager.is_fsl()
@@ -891,32 +893,36 @@ class MainWorkflow(CustomWorkflow):
                     sub_folder=self.Result_DIR,
                 )
 
-    def launch_venous_ct_analysis(self):
+    def launch_ct_angiography_analysis(self):
         if (
             not self.is_slicer
-            or not DIL.VENOUS_CT in self.subject_input_state_list
-            or not self.subject_input_state_list[DIL.VENOUS_CT].loaded
-            or not self.subject_input_state_list[DIL.VENOUS_CT2].loaded
+            or not DIL.CT_ANGIOGRAPHY in self.subject_input_state_list
+            or not self.subject_input_state_list[DIL.CT_ANGIOGRAPHY].loaded
+            or not self.subject_input_state_list[DIL.CT_ANGIOGRAPHY2].loaded
         ):
             return
 
-        # Venous CT analysis
-        venous_ct_dir = self.subject_input_state_list.get_dicom_dir(DIL.VENOUS_CT)
-        venous2_ct_dir = [self.subject_input_state_list.get_dicom_dir(DIL.VENOUS_CT2)]
-        if self.subject_input_state_list[DIL.VENOUS_CT3].loaded:
-            venous2_ct_dir.append(
-                self.subject_input_state_list.get_dicom_dir(DIL.VENOUS_CT3)
+        # CT angiography analysis
+        ct_angiography_dir = self.subject_input_state_list.get_dicom_dir(
+            DIL.CT_ANGIOGRAPHY
+        )
+        contrast_ct_dir = [
+            self.subject_input_state_list.get_dicom_dir(DIL.CT_ANGIOGRAPHY2)
+        ]
+        if self.subject_input_state_list[DIL.CT_ANGIOGRAPHY3].loaded:
+            contrast_ct_dir.append(
+                self.subject_input_state_list.get_dicom_dir(DIL.CT_ANGIOGRAPHY3)
             )
-        if self.subject_input_state_list[DIL.VENOUS_CT4].loaded:
-            venous2_ct_dir.append(
-                self.subject_input_state_list.get_dicom_dir(DIL.VENOUS_CT4)
+        if self.subject_input_state_list[DIL.CT_ANGIOGRAPHY4].loaded:
+            contrast_ct_dir.append(
+                self.subject_input_state_list.get_dicom_dir(DIL.CT_ANGIOGRAPHY4)
             )
-        self.venous_ct = venous_ct_workflow(
-            DIL.VENOUS_CT.value.workflow_name,
-            venous_ct_dir=venous_ct_dir,
-            config=self.subject_config[DIL.VENOUS_CT],
+        self.ct_angiography = ct_angiography_workflow(
+            DIL.CT_ANGIOGRAPHY.value.workflow_name,
+            ct_angiography_dir=ct_angiography_dir,
+            config=self.subject_config[DIL.CT_ANGIOGRAPHY],
             synth_config=self.global_config[GlobalPrefCategoryList.SYNTH],
-            venous2_ct_dir=venous2_ct_dir,
+            contrast_ct_dir=contrast_ct_dir,
             slicer_path=self.global_config.get_slicer_path(),
             slicer_module_paths=extension_module_dirs(
                 self.global_config.get_slicer_extensions_state(),
@@ -925,25 +931,25 @@ class MainWorkflow(CustomWorkflow):
             max_cpu=self.max_cpu,
             test_run=self.test_run,
         )
-        self.venous_ct.long_name = "Venous CT analysis"
+        self.ct_angiography.long_name = "CT angiography analysis"
 
         self.connect(
             self.t1,
             "outputnode.reference_brain",
-            self.venous_ct,
+            self.ct_angiography,
             "inputnode.reference_brain",
         )
         self.connect(
-            self.t1, "outputnode.reference", self.venous_ct, "inputnode.reference"
+            self.t1, "outputnode.reference", self.ct_angiography, "inputnode.reference"
         )
 
-        self.venous_ct.sink_result(
+        self.ct_angiography.sink_result(
             save_path=self.base_dir,
             result_node="outputnode",
             result_name="veins",
             sub_folder=self.Result_DIR,
         )
-        self.venous_ct.sink_result(
+        self.ct_angiography.sink_result(
             save_path=self.base_dir,
             result_node="outputnode",
             result_name="basal",

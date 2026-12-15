@@ -13,9 +13,9 @@ deliberate exceptions the catalog documents and the sweep exploits:
   while ``venous_mr_split_anat`` / ``venous_mr_split_angio`` carry the same two
   phases as separate 1-volume series (the "merge two series" path). Which pair
   gets wired onto ``VENOUS_MR`` / ``VENOUS_MR2`` is the ``venous_mr_shape`` axis;
-* ``venous_ct``/``venous_ct2``/``venous_ct3`` are the non-contrast baseline plus
-  the two one-sided opacifications, wired onto ``VENOUS_CT``/``2``/``3``
-  according to the ``venous_ct_contrasts`` axis.
+* ``ct_angiography``/``ct_angiography2``/``ct_angiography3`` are the non-contrast baseline plus
+  the two one-sided opacifications, wired onto ``CT_ANGIOGRAPHY``/``2``/``3``
+  according to the ``ct_angiography_contrasts`` axis.
 """
 
 from __future__ import annotations
@@ -121,13 +121,13 @@ def _wiring(pass_item, exam: PhantomExam) -> dict:
                 wiring[DIL.VENOUS_MR] = "venous_mr"
             continue
 
-        if data_input is DIL.VENOUS_CT:
+        if data_input is DIL.CT_ANGIOGRAPHY:
             # Baseline is mandatory; the workflow needs at least one contrast
             # phase and sums however many more it is given.
-            wiring[DIL.VENOUS_CT] = "venous_ct"
-            wiring[DIL.VENOUS_CT2] = "venous_ct2"
-            if pass_item.values.get("venous_ct_contrasts") == "2":
-                wiring[DIL.VENOUS_CT3] = "venous_ct3"
+            wiring[DIL.CT_ANGIOGRAPHY] = "ct_angiography"
+            wiring[DIL.CT_ANGIOGRAPHY2] = "ct_angiography2"
+            if pass_item.values.get("ct_angiography_contrasts") == "2":
+                wiring[DIL.CT_ANGIOGRAPHY3] = "ct_angiography3"
             continue
 
         wiring[data_input] = name
