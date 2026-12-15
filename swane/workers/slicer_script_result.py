@@ -408,6 +408,108 @@ def load_fmri_task(scene_dir: str):
 
 IC_MIX_TABLE_NAME = "ic_mix"
 IC_MIX_TABLE_ATTRIBUTE = "SwaneICMix"
+IC_FTMIX_TABLE_NAME = "ic_ftmix"
+IC_FTMIX_TABLE_ATTRIBUTE = "SwaneICFTMix"
+# TR in seconds, stored as a string attribute of the ic_mix table
+IC_TR_ATTRIBUTE = "SwaneTR"
+IC_FTMIX_FILE = "ica_ftmix"
+IC_TR_FILE = "ica_tr.txt"
+
+
+def ftmix_frequencies(n_rows: int, tr: float):
+    """
+    Frequency, in Hz, of each row of MELODIC's power spectrum file
+    (``melodic_FTmix``, saved by SWANe as ``ica_ftmix``).
+
+    The mapping was measured on MELODIC itself, as a black box: synthetic
+    data with a sinusoid of known frequency ``j / (N * TR)`` put the peak of
+    the matching component in row ``j - 1`` for an even number of volumes N
+    (N / 2 rows). With an odd N the file has (N + 1) / 2 rows and the peak of
+    a near-Nyquist sinusoid (N=151, j=75; N=101, j=50) falls in the last row,
+    so the rows span 1 / (2 * rows * TR) ... 1 / (2 * TR) in both cases. The
+    heavy test ``test_ic_spectrum_melodic.py`` pins this on a real MELODIC.
+
+    Parameters
+    ----------
+    n_rows : int
+        Number of rows of the spectrum file.
+    tr : float
+        Repetition time, in seconds.
+
+    Returns
+    -------
+    list[float]
+        ``frequencies[k]`` is the frequency of row ``k``.
+    """
+    return [(k + 1) / (2.0 * n_rows * tr) for k in range(n_rows)]
+
+
+# The plot view Slicer's Plots logic shows a chart in.
+SLICER_PLOT_VIEW_TAG = "PlotView1"
+
+
+def split_plot_view(layout_xml: str, top_tag: str, bottom_tag: str):
+    """
+    Stack two plot views where a Slicer layout has its main plot view.
+
+    The view tagged ``PlotView1`` (the one Slicer's Plots logic uses) is
+    replaced, in its own cell, by a vertical layout of two plot views tagged
+    ``top_tag`` and ``bottom_tag``, so the two charts share the space of the
+    original one and every other view of the layout is left unchanged.
+
+    Parameters
+    ----------
+    layout_xml : str
+        A Slicer layout description.
+    top_tag : str
+        Singleton tag of the upper plot view.
+    bottom_tag : str
+        Singleton tag of the lower plot view.
+
+    Returns
+    -------
+    str or None
+        The new layout description, or None if the description does not
+        parse or has no ``PlotView1`` plot view.
+    """
+    import copy
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(layout_xml)
+    except ET.ParseError:
+        return None
+
+    for item in root.iter("item"):
+        view = item.find("view")
+        if (
+            view is None
+            or view.get("class") != "vtkMRMLPlotViewNode"
+            or view.get("singletontag") != SLICER_PLOT_VIEW_TAG
+        ):
+            continue
+        stacked = ET.Element("layout", {"type": "vertical"})
+        for tag, label in ((top_tag, "P1"), (bottom_tag, "P2")):
+            new_view = copy.deepcopy(view)
+            new_view.set("singletontag", tag)
+            label_property = next(
+                (
+                    prop
+                    for prop in new_view.findall("property")
+                    if prop.get("name") == "viewlabel"
+                ),
+                None,
+            )
+            if label_property is None:
+                label_property = ET.SubElement(
+                    new_view, "property", {"name": "viewlabel", "action": "default"}
+                )
+            label_property.text = label
+            ET.SubElement(stacked, "item").append(new_view)
+        item.remove(view)
+        item.append(stacked)
+        return ET.tostring(root, encoding="unicode")
+    return None
 
 
 def _read_ic_mix(fmri_dir: str):
@@ -434,28 +536,125 @@ def _read_ic_mix(fmri_dir: str):
     mix_path = os.path.join(fmri_dir, "ica_mix")
     if not os.path.exists(mix_path):
         mix_path = os.path.join(fmri_dir, "melodic_mix")
-    if not os.path.exists(mix_path):
+    return _read_ic_columns(mix_path)
+
+
+def _read_ic_columns(path: str):
+    """
+    Parse a MELODIC text matrix with one column per independent component.
+
+    Parameters
+    ----------
+    path : str
+        The matrix file.
+
+    Returns
+    -------
+    list[list[float]] or None
+        ``columns[i]`` is the column of IC ``i + 1``, or None if the file is
+        missing or unreadable.
+    """
+    if not os.path.exists(path):
         return None
     try:
-        with open(mix_path, "r") as mix_file:
-            rows = [line.split() for line in mix_file if line.strip()]
+        with open(path, "r") as matrix_file:
+            rows = [line.split() for line in matrix_file if line.strip()]
         n_components = len(rows[0])
         return [[float(row[ic]) for row in rows] for ic in range(n_components)]
     except Exception as e:
-        print(f"SLICERLOADER: Failed to read ic_mix: {e}")
+        print(f"SLICERLOADER: Failed to read {os.path.basename(path)}: {e}")
         return None
+
+
+def _read_ic_ftmix(fmri_dir: str):
+    """
+    Parse MELODIC's power spectrum file (``ica_ftmix``) into one spectrum per
+    independent component.
+
+    Parameters
+    ----------
+    fmri_dir : str
+        Directory containing the ica_ftmix file.
+
+    Returns
+    -------
+    list[list[float]] or None
+        ``spectra[i]`` is the power spectrum of IC ``i + 1`` (rows mapped to
+        Hz by ``ftmix_frequencies``), or None for results saved without it.
+    """
+    return _read_ic_columns(os.path.join(fmri_dir, IC_FTMIX_FILE))
+
+
+def _read_tr(fmri_dir: str):
+    """
+    Read the repetition time saved next to the resting-state results.
+
+    Parameters
+    ----------
+    fmri_dir : str
+        Directory containing the ica_tr.txt file.
+
+    Returns
+    -------
+    float or None
+        The TR in seconds, or None if missing, unreadable or not a positive
+        finite number.
+    """
+    import math
+
+    tr_path = os.path.join(fmri_dir, IC_TR_FILE)
+    try:
+        with open(tr_path, "r") as tr_file:
+            tr = float(tr_file.read().strip())
+    except (OSError, ValueError):
+        return None
+    if not math.isfinite(tr) or tr <= 0:
+        return None
+    return tr
+
+
+def _bake_ic_table(columns, name: str, attribute: str):
+    """
+    Store one column per independent component (``IC1``...``ICn``) in a
+    vtkMRMLTableNode flagged with ``attribute``.
+
+    Parameters
+    ----------
+    columns : list[list[float]]
+        ``columns[i]`` holds the values of IC ``i + 1``.
+    name : str
+        Name of the table node.
+    attribute : str
+        Attribute set to "1" so the viewer can find the table.
+
+    Returns
+    -------
+    vtkMRMLTableNode
+    """
+    table_node = slicer.mrmlScene.AddNewNodeByClass("vtkMRMLTableNode", name)
+    table_node.SetAttribute(attribute, "1")
+    table = table_node.GetTable()
+    for ic, values in enumerate(columns, start=1):
+        column = vtk.vtkDoubleArray()
+        column.SetName(f"IC{ic}")
+        for value in values:
+            column.InsertNextValue(value)
+        table.AddColumn(column)
+    table.Modified()
+    return table_node
 
 
 def _bake_ic_mix_table(fmri_dir: str):
     """
-    Store each independent component's timecourse as a column of a
-    vtkMRMLTableNode saved with the scene.
+    Store each independent component's timecourse, power spectrum and the
+    TR as vtkMRMLTableNodes saved with the scene.
 
-    The original ic_mix text file lives next to the zstat NIfTI
-    files on disk, but once results are bundled into a .mrb Slicer extracts
-    volumes into its own temporary layout and that folder is no longer
-    reachable. Baking the timecourses into a table node keeps them
-    available to the interactive timecourse viewer after save/reload.
+    The original ic_mix, ica_ftmix and ica_tr.txt files live next to the
+    zstat NIfTI files on disk, but once results are bundled into a .mrb
+    Slicer extracts volumes into its own temporary layout and that folder is
+    no longer reachable. Baking them into table nodes keeps them available to
+    the interactive timecourse viewer after save/reload. Results saved before
+    the spectrum and TR files existed get the timecourse table only.
 
     Parameters
     ----------
@@ -470,21 +669,17 @@ def _bake_ic_mix_table(fmri_dir: str):
     if not timecourses:
         return
 
-    table_node = slicer.mrmlScene.AddNewNodeByClass(
-        "vtkMRMLTableNode", IC_MIX_TABLE_NAME
-    )
-    table_node.SetAttribute(IC_MIX_TABLE_ATTRIBUTE, "1")
-    table = table_node.GetTable()
-    for ic, timecourse in enumerate(timecourses, start=1):
-        column = vtk.vtkDoubleArray()
-        column.SetName(f"IC{ic}")
-        for value in timecourse:
-            column.InsertNextValue(value)
-        table.AddColumn(column)
-    table.Modified()
+    mix_table = _bake_ic_table(timecourses, IC_MIX_TABLE_NAME, IC_MIX_TABLE_ATTRIBUTE)
+    tr = _read_tr(fmri_dir)
+    if tr is not None:
+        mix_table.SetAttribute(IC_TR_ATTRIBUTE, repr(tr))
+    spectra = _read_ic_ftmix(fmri_dir)
+    if spectra:
+        _bake_ic_table(spectra, IC_FTMIX_TABLE_NAME, IC_FTMIX_TABLE_ATTRIBUTE)
     print(
         f"SLICERLOADER: Baked ic_mix timecourses "
-        f"({len(timecourses)} IC(s)) into scene"
+        f"({len(timecourses)} IC(s), spectrum: {bool(spectra)}, TR: {tr}) "
+        f"into scene"
     )
 
 
@@ -598,9 +793,9 @@ def _get_active_zstat(composite_node):
     return None, None
 
 
-def _plot_layouts():
+def _slicer_plot_layouts():
     """
-    Slicer layout ids that display a plot chart.
+    Slicer's standard layout ids that display a plot chart.
 
     Returns
     -------
@@ -616,63 +811,219 @@ def _plot_layouts():
     }
 
 
+def _swane_plot_layouts():
+    """
+    Ids of SWANe's two-plot layouts, one per standard Slicer plot layout.
+
+    Recognised by id, whether or not registered in this session yet (e.g. a
+    scene saved while one was shown and opened before anything registered it).
+
+    Returns
+    -------
+    set[int]
+    """
+    return {SWANE_LAYOUT_ID_OFFSET + layout for layout in _slicer_plot_layouts()}
+
+
+def _plot_layouts():
+    """
+    Layout ids that display a plot chart, SWANe's two-plot layouts included.
+
+    Returns
+    -------
+    set[int]
+    """
+    return _slicer_plot_layouts() | _swane_plot_layouts()
+
+
+# SWANe two-plot layout id = offset + id of the Slicer plot layout it splits.
+SWANE_LAYOUT_ID_OFFSET = 5100
+TOP_PLOT_TAG = "SwaneTimecourse"
+BOTTOM_PLOT_TAG = "SwaneSpectrum"
+# ids of the two-plot layouts registered in this Slicer session
+_SWANE_LAYOUT_IDS = set()
+
+
+def _get_ftmix_table():
+    """
+    Find the spectrum table node baked by _bake_ic_mix_table(), if any.
+
+    Returns
+    -------
+    vtkMRMLTableNode or None
+    """
+    for node in slicer.mrmlScene.GetNodesByClass("vtkMRMLTableNode"):
+        if node.GetAttribute(IC_FTMIX_TABLE_ATTRIBUTE) == "1":
+            return node
+    return None
+
+
+def _get_tr(mix_table_node):
+    """
+    TR stored on the mix table by _bake_ic_mix_table().
+
+    Returns
+    -------
+    float or None
+        None for scenes saved before the TR was stored, or an invalid value.
+    """
+    value = mix_table_node.GetAttribute(IC_TR_ATTRIBUTE)
+    try:
+        tr = float(value)
+    except (TypeError, ValueError):
+        return None
+    return tr if tr > 0 else None
+
+
+def _register_split_layout(plot_layout_id: int):
+    """
+    Register (once per session) the SWANe layout that stacks two plot views
+    in place of the main plot view of ``plot_layout_id``.
+
+    Parameters
+    ----------
+    plot_layout_id : int
+        A layout showing a plot view, as chosen by Slicer's Plots logic.
+
+    Returns
+    -------
+    int or None
+        The SWANe layout id, or None if that layout is not a standard Slicer
+        plot layout (its SWANe id could clash with another extension's layout)
+        or cannot be split.
+    """
+    if plot_layout_id not in _slicer_plot_layouts():
+        return None
+    swane_id = SWANE_LAYOUT_ID_OFFSET + plot_layout_id
+    if swane_id in _SWANE_LAYOUT_IDS:
+        return swane_id
+    layout_node = slicer.app.layoutManager().layoutLogic().GetLayoutNode()
+    description = split_plot_view(
+        layout_node.GetLayoutDescription(plot_layout_id),
+        TOP_PLOT_TAG,
+        BOTTOM_PLOT_TAG,
+    )
+    if description is None:
+        return None
+    if layout_node.IsLayoutDescription(swane_id):
+        layout_node.SetLayoutDescription(swane_id, description)
+    else:
+        layout_node.AddLayoutDescription(swane_id, description)
+    _SWANE_LAYOUT_IDS.add(swane_id)
+    return swane_id
+
+
+class _Plot:
+    """A table, series and chart node set showing one curve."""
+
+    def __init__(self, table_name, series_name, chart_name, y_name):
+        self.table_name = table_name
+        self.series_name = series_name
+        self.chart_name = chart_name
+        self.y_name = y_name
+        self.table_node = None
+        self.series_node = None
+        self.chart_node = None
+
+    def nodes(self):
+        return (self.table_node, self.series_node, self.chart_node)
+
+    def forget(self):
+        self.table_node = self.series_node = self.chart_node = None
+
+    def ensure(self):
+        scene = slicer.mrmlScene
+        if all(node is not None and scene.IsNodePresent(node) for node in self.nodes()):
+            return
+        # First use, or a node left the scene (deleted by the user): rebuild
+        # the whole table/series/chart set, dropping what is left of the old one.
+        for node in self.nodes():
+            if node is not None and scene.IsNodePresent(node):
+                scene.RemoveNode(node)
+
+        self.table_node = scene.AddNewNodeByClass("vtkMRMLTableNode", self.table_name)
+        table = self.table_node.GetTable()
+        x_array = vtk.vtkDoubleArray()
+        x_array.SetName("X")
+        y_array = vtk.vtkDoubleArray()
+        y_array.SetName(self.y_name)
+        table.AddColumn(x_array)
+        table.AddColumn(y_array)
+
+        self.series_node = scene.AddNewNodeByClass(
+            "vtkMRMLPlotSeriesNode", self.series_name
+        )
+        self.series_node.SetAndObserveTableNodeID(self.table_node.GetID())
+        self.series_node.SetXColumnName("X")
+        self.series_node.SetYColumnName(self.y_name)
+        # Scatter draws against the X column; Slicer's Line type ignores it
+        # and plots against the row number. A solid line without markers
+        # makes the scatter look like a line chart.
+        self.series_node.SetPlotType(self.series_node.PlotTypeScatter)
+        self.series_node.SetLineStyle(self.series_node.LineStyleSolid)
+        self.series_node.SetMarkerStyle(self.series_node.MarkerStyleNone)
+
+        self.chart_node = scene.AddNewNodeByClass(
+            "vtkMRMLPlotChartNode", self.chart_name
+        )
+        self.chart_node.AddAndObservePlotSeriesNodeID(self.series_node.GetID())
+
+    def fill(self, x_values, y_values, title, x_title, y_title):
+        table = self.table_node.GetTable()
+        table.SetNumberOfRows(len(y_values))
+        x_array = table.GetColumnByName("X")
+        y_array = table.GetColumnByName(self.y_name)
+        for i, (x, y) in enumerate(zip(x_values, y_values)):
+            x_array.SetValue(i, x)
+            y_array.SetValue(i, y)
+        table.Modified()
+        self.table_node.Modified()
+        self.chart_node.SetTitle(title)
+        self.chart_node.SetXAxisTitle(x_title)
+        self.chart_node.SetYAxisTitle(y_title)
+
+
 class TimecourseViewer:
     """
-    Keeps a single Plot chart in sync with whichever IC zstat map is
-    currently shown in the foreground/background of any slice view.
+    Keeps the timecourse chart, and the power spectrum chart below it, in
+    sync with whichever IC zstat map is currently shown in the
+    foreground/background of any slice view.
+
+    The two charts share the space Slicer gives a single chart: the plot
+    layout Slicer picks is copied into a SWANe layout whose plot view is
+    split in two (see split_plot_view). Scenes without a spectrum or TR (saved
+    before SWANe stored them) get the timecourse chart alone, by volume.
     """
 
     CHART_NAME = "Timecourse_Chart"
     SERIES_NAME = "Timecourse_Series"
     TABLE_NAME = "Timecourse_Plot"
+    SPECTRUM_CHART_NAME = "Spectrum_Chart"
+    SPECTRUM_SERIES_NAME = "Spectrum_Series"
+    SPECTRUM_TABLE_NAME = "Spectrum_Plot"
 
     def __init__(self):
         self._last_ic = None
         self._previous_layout = None
-        self._plot_table_node = None
-        self._series_node = None
-        self._chart_node = None
+        self._timecourse = _Plot(
+            self.TABLE_NAME, self.SERIES_NAME, self.CHART_NAME, "Timecourse"
+        )
+        self._spectrum = _Plot(
+            self.SPECTRUM_TABLE_NAME,
+            self.SPECTRUM_SERIES_NAME,
+            self.SPECTRUM_CHART_NAME,
+            "Power",
+        )
         self._observed_composite_nodes = []
 
-    def _plot_nodes(self):
-        return (self._plot_table_node, self._series_node, self._chart_node)
+    # kept as attributes for the tests and for code inspecting the viewer
+    @property
+    def _plot_table_node(self):
+        return self._timecourse.table_node
 
-    def _ensure_plot_nodes(self):
-        scene = slicer.mrmlScene
-        if all(
-            node is not None and scene.IsNodePresent(node)
-            for node in self._plot_nodes()
-        ):
-            return
-        # First use, or a node left the scene (deleted by the user): rebuild
-        # the whole table/series/chart set, dropping what is left of the old one.
-        for node in self._plot_nodes():
-            if node is not None and scene.IsNodePresent(node):
-                scene.RemoveNode(node)
-
-        self._plot_table_node = scene.AddNewNodeByClass(
-            "vtkMRMLTableNode", self.TABLE_NAME
-        )
-        table = self._plot_table_node.GetTable()
-        x_array = vtk.vtkIntArray()
-        x_array.SetName("Volume")
-        y_array = vtk.vtkDoubleArray()
-        y_array.SetName("Timecourse")
-        table.AddColumn(x_array)
-        table.AddColumn(y_array)
-
-        self._series_node = scene.AddNewNodeByClass(
-            "vtkMRMLPlotSeriesNode", self.SERIES_NAME
-        )
-        self._series_node.SetAndObserveTableNodeID(self._plot_table_node.GetID())
-        self._series_node.SetXColumnName("Volume")
-        self._series_node.SetYColumnName("Timecourse")
-        self._series_node.SetPlotType(self._series_node.PlotTypeLine)
-
-        self._chart_node = scene.AddNewNodeByClass(
-            "vtkMRMLPlotChartNode", self.CHART_NAME
-        )
-        self._chart_node.AddAndObservePlotSeriesNodeID(self._series_node.GetID())
+    @property
+    def _chart_node(self):
+        return self._timecourse.chart_node
 
     def _on_scene_closed(self, caller, event):
         # Everything cached here belongs to the scene that was just closed:
@@ -680,13 +1031,13 @@ class TimecourseViewer:
         # remembered layout applies to the next scene.
         self._last_ic = None
         self._previous_layout = None
-        self._plot_table_node = None
-        self._series_node = None
-        self._chart_node = None
+        self._timecourse.forget()
+        self._spectrum.forget()
 
     def _show(self, ic: int, volume_name: str) -> bool:
         """
-        Plot the timecourse of ``ic``.
+        Plot the timecourse of ``ic`` and, when the scene has them, its power
+        spectrum below it.
 
         Returns
         -------
@@ -706,30 +1057,114 @@ class TimecourseViewer:
             print(f"SLICERLOADER: No timecourse for IC{ic} in mix table")
             return False
 
-        self._ensure_plot_nodes()
-        n = column.GetNumberOfTuples()
-        table = self._plot_table_node.GetTable()
-        table.SetNumberOfRows(n)
-        x_array = table.GetColumnByName("Volume")
-        y_array = table.GetColumnByName("Timecourse")
-        for i in range(n):
-            x_array.SetValue(i, i + 1)
-            y_array.SetValue(i, column.GetValue(i))
-        table.Modified()
+        tr = _get_tr(mix_table_node)
+        timecourse = [column.GetValue(i) for i in range(column.GetNumberOfTuples())]
+        self._timecourse.ensure()
+        if tr is None:
+            x_values = [i + 1 for i in range(len(timecourse))]
+            x_title = "Volume"
+        else:
+            x_values = [i * tr for i in range(len(timecourse))]
+            x_title = "Time (s)"
+        self._timecourse.fill(
+            x_values, timecourse, f"IC {ic} - Time course", x_title, "Amplitude"
+        )
 
-        self._chart_node.SetTitle(f"IC {ic} - {volume_name}")
+        spectrum = None
+        ftmix_table_node = _get_ftmix_table()
+        if tr is not None and ftmix_table_node is not None:
+            spectrum_column = ftmix_table_node.GetTable().GetColumnByName(f"IC{ic}")
+            if spectrum_column is not None:
+                spectrum = [
+                    spectrum_column.GetValue(i)
+                    for i in range(spectrum_column.GetNumberOfTuples())
+                ]
+        if spectrum:
+            self._spectrum.ensure()
+            self._spectrum.fill(
+                ftmix_frequencies(len(spectrum), tr),
+                spectrum,
+                f"IC {ic} - Power spectrum",
+                "Frequency (Hz)",
+                "Power",
+            )
+
+        self._display(two_plots=bool(spectrum))
+        return True
+
+    def _display(self, two_plots: bool):
+        """
+        Show the chart(s) in the layout: the two stacked plot views of a SWANe
+        layout, or Slicer's own plot view for the timecourse alone.
+        """
+        self._place_charts(two_plots)
+        self._fit_plot_views()
+
+    @staticmethod
+    def _fit_plot_views():
+        """
+        Rescale the axes of every plot view to the curves it now shows: Slicer
+        keeps the range of the first data a chart displayed, so a larger IC
+        would run off the chart.
+        """
         layout_manager = slicer.app.layoutManager()
+        if layout_manager is None:
+            return
+
+        def fit():
+            for index in range(layout_manager.plotViewCount):
+                layout_manager.plotWidget(index).plotView().fitToContent()
+
+        # after the views have taken in the new data and layout
+        fit()
+        qt.QTimer.singleShot(0, fit)
+
+    def _place_charts(self, two_plots: bool):
+        layout_manager = slicer.app.layoutManager()
+        if layout_manager is None:
+            return
         if (
             self._previous_layout is None
-            and layout_manager is not None
             and layout_manager.layout not in _plot_layouts()
         ):
             # remember the layout the user had, to restore it in _hide().
             # A layout already showing a plot (e.g. a scene saved while the
             # chart was open) is not a valid restore target.
             self._previous_layout = layout_manager.layout
-        slicer.modules.plots.logic().ShowChartInLayout(self._chart_node)
-        return True
+
+        plots_logic = slicer.modules.plots.logic()
+        in_swane_layout = layout_manager.layout in _swane_plot_layouts()
+        if in_swane_layout and not two_plots:
+            # results without a spectrum: back to Slicer's own plot layout,
+            # rather than a two-plot layout with an empty bottom view
+            layout_manager.setLayout(layout_manager.layout - SWANE_LAYOUT_ID_OFFSET)
+            in_swane_layout = False
+        if in_swane_layout:
+            if layout_manager.layout not in _SWANE_LAYOUT_IDS:
+                # layout restored from a scene before this session registered
+                # it: register it and apply it again
+                swane_id = _register_split_layout(
+                    layout_manager.layout - SWANE_LAYOUT_ID_OFFSET
+                )
+                if swane_id is not None:
+                    layout_manager.setLayout(swane_id)
+        else:
+            # Slicer picks the plot layout that best fits the current one
+            plots_logic.ShowChartInLayout(self._timecourse.chart_node)
+            if not two_plots:
+                return
+            swane_id = _register_split_layout(layout_manager.layout)
+            if swane_id is None:
+                return
+            layout_manager.setLayout(swane_id)
+
+        for tag, chart in (
+            (TOP_PLOT_TAG, self._timecourse.chart_node),
+            (BOTTOM_PLOT_TAG, self._spectrum.chart_node),
+        ):
+            view_node = slicer.mrmlScene.GetSingletonNode(tag, "vtkMRMLPlotViewNode")
+            if view_node is not None:
+                view_node.SetPlotChartNodeID(chart.GetID())
 
     def _hide(self):
         """
@@ -787,6 +1222,15 @@ class TimecourseViewer:
         Start observing every existing (and future) slice view so the
         timecourse plot follows whatever IC map the user looks at.
         """
+        # Register the two-plot layouts up front, so a scene saved while one
+        # of them was shown finds its layout when it is opened again.
+        try:
+            if slicer.app.layoutManager() is not None:
+                for plot_layout_id in sorted(_slicer_plot_layouts()):
+                    _register_split_layout(plot_layout_id)
+        except Exception as e:
+            print(f"SLICERLOADER: Could not register the IC plot layouts: {e}")
+
         for node in slicer.util.getNodesByClass("vtkMRMLSliceCompositeNode"):
             self._observe_composite_node(node)
 

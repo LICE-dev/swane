@@ -4,9 +4,14 @@ import os
 import subprocess
 
 
-def run_slicer_script(slicer_cmd, script, args=(), timeout=600):
+def run_slicer_script(
+    slicer_cmd, script, args=(), timeout=600, flags=("--no-main-window",)
+):
     """Run ``script`` the way SWANe's Slicer nodes and workers do
     (``--no-splash --no-main-window --python-script``).
+
+    ``flags`` replaces ``--no-main-window``: a test that needs Slicer's views
+    and layouts passes e.g. ``("--ignore-slicerrc",)`` to get a main window.
 
     Returns
     -------
@@ -21,7 +26,7 @@ def run_slicer_script(slicer_cmd, script, args=(), timeout=600):
         [
             slicer_cmd,
             "--no-splash",
-            "--no-main-window",
+            *flags,
             "--python-script",
             str(script),
             *map(str, args),

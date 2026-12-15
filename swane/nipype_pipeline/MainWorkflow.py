@@ -1427,3 +1427,18 @@ class MainWorkflow(CustomWorkflow):
             sub_folder=os.path.join(self.Result_DIR, "fMRI_resting_state"),
             regexp_substitutions=[(r"melodic_mix$", "ica_mix")],
         )
+
+        self.fMRI_resting_state.sink_result(
+            save_path=self.base_dir,
+            result_node="outputnode",
+            result_name="ic_ft_mix",
+            sub_folder=os.path.join(self.Result_DIR, "fMRI_resting_state"),
+            regexp_substitutions=[(r"melodic_FTmix$", "ica_ftmix")],
+        )
+
+        self.fMRI_resting_state.sink_result(
+            save_path=self.base_dir,
+            result_node="outputnode",
+            result_name="ic_tr_file",
+            sub_folder=os.path.join(self.Result_DIR, "fMRI_resting_state"),
+        )
