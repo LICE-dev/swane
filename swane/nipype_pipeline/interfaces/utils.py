@@ -136,6 +136,28 @@ def getn(result_list, index):
     return result_list[index]
 
 
+def select_aparc_aseg(aparc_aseg):
+    """
+    Selects the Desikan-Killiany aparc+aseg.mgz from the ReconAll aparc_aseg output.
+
+    That output is the glob mri/aparc*aseg.mgz, which also matches
+    aparc.a2009s+aseg.mgz and aparc.DKTatlas+aseg.mgz in unsorted filesystem order
+    (and is a plain string when a single file matches), so it must never be indexed.
+    """
+
+    import os
+
+    if isinstance(aparc_aseg, (str, os.PathLike)):
+        aparc_aseg = [aparc_aseg]
+    for path in aparc_aseg:
+        if os.path.basename(str(path)) == "aparc+aseg.mgz":
+            return path
+    raise FileNotFoundError(
+        "aparc+aseg.mgz not found among the ReconAll aparc_aseg outputs: %s"
+        % list(aparc_aseg)
+    )
+
+
 def get_tool_cpu_config(max_cpu: int, limit_synth_cores: bool) -> int:
     """Thread count for a CPU-bound tool node under the hard-cap contract.
 
