@@ -159,9 +159,14 @@ def test_outputnode_fields(
         "thresh_zstat_files",
         "aroma_classification",
         "ic_mix",
+        "ic_ft_mix",
+        "ic_tr_file",
     }
     inc = {df: (src.name, sf) for src, sf, df in _incoming(wf, outputnode)}
     assert inc["ic_mix"] == ("melodic_output", "ic_mix")
+    # MELODIC's power spectrum and the TR, for the Slicer IC viewer
+    assert inc["ic_ft_mix"] == ("melodic_output", "mel_ft_mix")
+    assert inc["ic_tr_file"] == ("fmri_rs_write_tr", "out_file")
     assert inc["thresh_zstat_files"][1] == "out_file"
     if aroma:
         assert inc["aroma_classification"] == (

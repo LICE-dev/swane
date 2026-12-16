@@ -4,7 +4,7 @@
 #   ic_dim = 30
 #   melodic_thr = 0.9
 #
-# nodes=31 edges=49
+# nodes=32 edges=51
 
 - fmri_rs_2_ref_flirt [FLIRT] cmd=flirt mem_gb=0.2 n_procs=1
     cost = 'corratio'
@@ -127,6 +127,8 @@
     out_data_type = 'char'
     output_type = 'NIFTI_GZ'
     suffix = '_thresh'
+- fmri_rs_write_tr [Function] mem_gb=0.2 n_procs=1
+    function_str = 'def write_tr_file(TR):\n    """\n    Write the TR, in seconds, to ``ica_tr.txt`` in the node directory.\n\n    Parameters\n    ----------\n    TR : float\n        Repetition time in seconds.\n\n    Returns\n    -------\n    str\n        Absolute path of the written file.\n    """\n    import os\n    out_file = os.path.abspath(\'ica_tr.txt\')\n    with open(out_file, \'w\') as tr_file:\n        tr_file.write(\'%r/n\' % float(TR))\n    return out_file'
 - inputnode [IdentityInterface] mem_gb=0.2 n_procs=1
 - melodic [MELODIC] cmd=melodic mem_gb=0.2 n_procs=1
     args = '--seed=1'
@@ -162,6 +164,7 @@ fmri_rs_dilatemask.out_file -> fmri_rs_maskfunc3.in_file2
 fmri_rs_dilatemask.out_file -> melodic.mask
 fmri_rs_extract_ref.out_file -> fmri_rs_motion_correct.ref_file
 fmri_rs_getTR.TR -> fmri_rs_merge_tr_meanfunc3.in1
+fmri_rs_getTR.TR -> fmri_rs_write_tr.TR
 fmri_rs_getTR.TR -> melodic.tr_sec
 fmri_rs_getthresh.('percentile_values', "def get_thresh_op(thresh):\n    return '-thr %.10f -Tmin -bin' % (0.1 * thresh[0])", ()) -> fmri_rs_threshold.op_string
 fmri_rs_highpass.out_file -> merge_node.in1
@@ -194,12 +197,14 @@ fmri_rs_reorient.out_file -> fmri_rs_img2float.in_file
 fmri_rs_smooth.smoothed_file -> fmri_rs_maskfunc3.in_file
 fmri_rs_threshold.out_file -> fmri_rs_dilatemask.in_file
 fmri_rs_threshold.out_file -> fmri_rs_medianval.mask_file
+fmri_rs_write_tr.out_file -> outputnode.ic_tr_file
 inputnode.reference_brain -> fmri_rs_2_ref_flirt.reference
 inputnode.reference_brain -> zstats_apply_xfm.reference
 melodic.out_dir -> melodic_output.base_directory
 melodic.out_dir -> melodic_output.melodic_dir
 melodic_output.('thresh_zstat_files', 'def registered_file_name(in_file_names):\n    """\n    Adds prefix \'r-\' and use 2 digid number at end.\n    Example: \'zstat1.nii.gz\' -> \'r-zstat01.nii.gz\'\n    """\n    from os.path import basename\n    import re\n    out_files = []\n    for f in in_file_names:\n        base_name = basename(f)\n        m = re.search(\'(//d+)(//.nii(?://.gz)?)$\', base_name)\n        if m:\n            num = int(m.group(1))\n            ext = m.group(2)\n            new_name = re.sub(\'//d+(//.nii(?://.gz)?)$\', f\'{num:02d}{ext}\', base_name)\n        else:\n            new_name = base_name\n        out_files.append(\'r-\' + new_name)\n    return out_files', ()) -> zstats_apply_xfm.out_file
 melodic_output.ic_mix -> outputnode.ic_mix
+melodic_output.mel_ft_mix -> outputnode.ic_ft_mix
 melodic_output.thresh_zstat_files -> zstats_apply_xfm.in_file
 merge_node.out -> melodic.in_files
 zstats_apply_xfm.out_file -> outputnode.thresh_zstat_files

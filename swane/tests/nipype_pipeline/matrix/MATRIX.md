@@ -63,10 +63,10 @@ Overview of 89 construction scenarios across 16 workflow families. Each row is o
 
 | scenario | settings | nodes/edges | commands | GPU |
 |----------|----------|-------------|----------|-----|
-| [aroma_on](snapshots/fmri_resting_state/aroma_on.txt) | aroma=true; ic_dim=0; melodic_thr=0.5 | 47 / 80 | `applywarp`, `convertwarp`, `dcm2niix`, `flirt`, `fnirt`, `fsl_regfilt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
-| [ic_auto_dim](snapshots/fmri_resting_state/ic_auto_dim.txt) | aroma=false; ic_dim=0; melodic_thr=0.5 | 31 / 49 | `dcm2niix`, `flirt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
-| [ic_fixed_dim](snapshots/fmri_resting_state/ic_fixed_dim.txt) | aroma=false; ic_dim=30; melodic_thr=0.9 | 31 / 49 | `dcm2niix`, `flirt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
-| [test_run](snapshots/fmri_resting_state/test_run.txt) | aroma=true; ic_dim=0; melodic_thr=0.5; test_run=True | 47 / 80 | `applywarp`, `convertwarp`, `dcm2niix`, `flirt`, `fnirt`, `fsl_regfilt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
+| [aroma_on](snapshots/fmri_resting_state/aroma_on.txt) | aroma=true; ic_dim=0; melodic_thr=0.5 | 48 / 82 | `applywarp`, `convertwarp`, `dcm2niix`, `flirt`, `fnirt`, `fsl_regfilt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
+| [ic_auto_dim](snapshots/fmri_resting_state/ic_auto_dim.txt) | aroma=false; ic_dim=0; melodic_thr=0.5 | 32 / 51 | `dcm2niix`, `flirt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
+| [ic_fixed_dim](snapshots/fmri_resting_state/ic_fixed_dim.txt) | aroma=false; ic_dim=30; melodic_thr=0.9 | 32 / 51 | `dcm2niix`, `flirt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
+| [test_run](snapshots/fmri_resting_state/test_run.txt) | aroma=true; ic_dim=0; melodic_thr=0.5; test_run=True | 48 / 82 | `applywarp`, `convertwarp`, `dcm2niix`, `flirt`, `fnirt`, `fsl_regfilt`, `mcflirt`, `melodic`, `niimath`, `susan` | — |
 
 ## fmri_task
 

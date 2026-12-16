@@ -1,5 +1,7 @@
 """Head-less tests for :class:`swane.ui.SubjectTab.SubjectTab`."""
 
+import os
+
 import pytest
 
 from swane.utils.qt_compat import QT_AVAILABLE
@@ -749,9 +751,10 @@ def test_unusable_recorded_subjects_dir_names_the_run(qtbot, monkeypatch, main_w
 
     tab.toggle_workflow_execution()
 
+    # the run's path uses the platform separator (os.path.join)
     assert shown == [
         strings.subj_tab_fs_recorded_subjects_dir_unusable
-        % "/mnt/fsdisk/subj_fs_recorded"
+        % os.path.join("/mnt/fsdisk", "subj_fs_recorded")
     ]
 
 

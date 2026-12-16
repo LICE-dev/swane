@@ -1,4 +1,4 @@
-from nipype import Node, IdentityInterface
+from nipype import Node, IdentityInterface, Function
 from configparser import SectionProxy
 from swane.nipype_pipeline.engine.CustomWorkflow import CustomWorkflow
 from swane.nipype_pipeline.workflows.fMRI_preproc_workflow import fMRI_preproc_workflow
@@ -62,6 +62,11 @@ def fMRI_resting_state_workflow(
         results folder.
     ic_mix : path
         Mixing matrix of the final ICA.
+    ic_ft_mix : path
+        Power spectrum of each final IC timecourse (``melodic_FTmix``).
+    ic_tr_file : path
+        Text file (``ica_tr.txt``) holding the TR in seconds, so the result
+        viewer can put the timecourse and spectrum axes in seconds and Hz.
 
     Returns
     -------
@@ -105,7 +110,13 @@ def fMRI_resting_state_workflow(
     # Output Node
     outputnode = Node(
         IdentityInterface(
-            fields=["thresh_zstat_files", "aroma_classification", "ic_mix"]
+            fields=[
+                "thresh_zstat_files",
+                "aroma_classification",
+                "ic_mix",
+                "ic_ft_mix",
+                "ic_tr_file",
+            ]
         ),
         name="outputnode",
     )
@@ -155,8 +166,45 @@ def fMRI_resting_state_workflow(
 
     workflow.connect(zstats_2_ref, "out_file", outputnode, "thresh_zstat_files")
     workflow.connect(ica_output, "ic_mix", outputnode, "ic_mix")
+    workflow.connect(ica_output, "mel_ft_mix", outputnode, "ic_ft_mix")
+
+    # The TR of the analysed series, saved next to the IC results for the
+    # Slicer viewer (time axis in seconds, spectrum axis in Hz).
+    write_tr = Node(
+        Function(
+            input_names=["TR"],
+            output_names=["out_file"],
+            function=write_tr_file,
+        ),
+        name="%s_write_tr" % name,
+    )
+    write_tr.long_name = "save TR"
+    workflow.connect(workflow.get_node("%s_getTR" % name), "TR", write_tr, "TR")
+    workflow.connect(write_tr, "out_file", outputnode, "ic_tr_file")
 
     return workflow
+
+
+def write_tr_file(TR):
+    """
+    Write the TR, in seconds, to ``ica_tr.txt`` in the node directory.
+
+    Parameters
+    ----------
+    TR : float
+        Repetition time in seconds.
+
+    Returns
+    -------
+    str
+        Absolute path of the written file.
+    """
+    import os
+
+    out_file = os.path.abspath("ica_tr.txt")
+    with open(out_file, "w") as tr_file:
+        tr_file.write("%r\n" % float(TR))
+    return out_file
 
 
 # Function to generate the name for the file of registered output zstats
