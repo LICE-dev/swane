@@ -131,6 +131,9 @@ def ct_angiography_workflow(
     veins2_conv.long_name = "Contrast scans %s"
     veins2_conv.inputs.source_dir = contrast_ct_dir
     veins2_conv.inputs.bids_format = False
+    # Merge slices even when kV/mAs change along the series (e.g. CT dose
+    # modulation), as dcm2niix -m 0 would split them into several volumes
+    veins2_conv.inputs.merge_imgs = 2
 
     # NODE 4: Orienting in radiological convention
     veins2_reOrient = MapNode(

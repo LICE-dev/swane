@@ -28,7 +28,7 @@
     environ = {}
     expected_files = 1
     has_private = False
-    merge_imgs = 0
+    merge_imgs = 2
     name_conflicts = 2
     output_dir = '.'
     request_dti = False
