@@ -8,6 +8,7 @@ strings, the mask fallback, and the posterior ordering/paths.
 """
 
 import os
+import tempfile
 
 import numpy as np
 import nibabel as nib
@@ -141,6 +142,95 @@ class TestAntsAtroposOutputs:
         assert created["kwargs"]["r"] == 0
 
 
+def _fake_atropos_writing_temp_files(created):
+    """Fake that writes its posteriors where antspyx 0.6.3 does: under a
+    ``tempfile.mktemp`` prefix, never removed afterwards."""
+
+    def _fake(a, x, i=None, m=None, c=None, **kwargs):
+        import ants
+
+        probs = tempfile.mktemp(prefix="antsr", suffix="prob%02d.nii.gz")
+        created["probs"] = probs
+        paths = [probs.replace("%02d", "%02d" % (k + 1)) for k in range(3)]
+        for path in paths:
+            ants.image_write(a, path)
+        return {
+            "segmentation": a.clone(),
+            "probabilityimages": [ants.image_read(p) for p in paths],
+        }
+
+    return _fake
+
+
+class TestAntsAtroposTempFiles:
+    """``ants.atropos`` writes its posteriors under a ``tempfile.mktemp`` prefix
+    and never removes them: the node must keep them out of the system temp dir."""
+
+    @pytest.fixture
+    def system_tmp(self, tmp_path, monkeypatch):
+        path = tmp_path / "system_tmp"
+        path.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(path))
+        return path
+
+    def test_no_files_left_in_system_temp_dir(
+        self, workspace, make_nifti, monkeypatch, system_tmp
+    ):
+        import ants
+
+        created = {}
+        monkeypatch.setattr(ants, "atropos", _fake_atropos_writing_temp_files(created))
+        node = AntsAtropos()
+        node.inputs.in_file = make_nifti("t1.nii.gz", shape=(6, 6, 6))
+        result = node.run()
+
+        assert os.listdir(system_tmp) == []
+        # the temporary folder was inside the node folder and is gone
+        node_dir = result.runtime.cwd
+        assert os.path.dirname(os.path.dirname(created["probs"])) == node_dir
+        assert sorted(f for f in os.listdir(node_dir) if f.startswith("atropos")) == [
+            "atropos_pve_0.nii.gz",
+            "atropos_pve_1.nii.gz",
+            "atropos_pve_2.nii.gz",
+            "atropos_seg.nii.gz",
+        ]
+        assert not [f for f in os.listdir(node_dir) if f.startswith("atropos_tmp")]
+        # the posteriors were written from memory after the folder was removed
+        for p in node._list_outputs()["partial_volume_files"]:
+            assert nib.load(p).shape == (6, 6, 6)
+
+    def test_temp_dir_setting_restored(
+        self, workspace, make_nifti, monkeypatch, system_tmp
+    ):
+        import ants
+
+        monkeypatch.setattr(ants, "atropos", _fake_atropos_writing_temp_files({}))
+        node = AntsAtropos()
+        node.inputs.in_file = make_nifti("t1.nii.gz", shape=(6, 6, 6))
+        node.run()
+        assert tempfile.tempdir == str(system_tmp)
+
+    def test_temp_files_removed_when_atropos_fails(
+        self, workspace, make_nifti, monkeypatch, system_tmp
+    ):
+        import ants
+
+        def _failing(*args, **kwargs):
+            probs = tempfile.mktemp(prefix="antsr", suffix="prob%02d.nii.gz")
+            with open(probs.replace("%02d", "01"), "w") as f:
+                f.write("partial")
+            raise RuntimeError("Atropos exited with non-zero status 1")
+
+        monkeypatch.setattr(ants, "atropos", _failing)
+        node = AntsAtropos()
+        node.inputs.in_file = make_nifti("t1.nii.gz", shape=(6, 6, 6))
+        with pytest.raises(RuntimeError):
+            node.run()
+        assert os.listdir(system_tmp) == []
+        assert not [f for f in os.listdir(os.getcwd()) if f.startswith("atropos_tmp")]
+        assert tempfile.tempdir == str(system_tmp)
+
+
 @pytest.mark.heavy
 class TestAntsAtroposRealRun:
     """A real (tiny) antspyx Atropos run; opt-in via ``--run-heavy``. Confirms
@@ -177,6 +267,25 @@ class TestAntsAtroposRealRun:
                 ]
             )
             assert in_plateau > others
+
+    def test_no_files_left_in_system_temp_dir(
+        self, workspace, make_nifti, tmp_path, monkeypatch
+    ):
+        # antspyx 0.6.3 writes the posteriors under a tempfile.mktemp prefix
+        system_tmp = tmp_path / "system_tmp"
+        system_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
+        rng = np.random.default_rng(0)
+        data = np.zeros((24, 24, 24), dtype=np.float32)
+        data[:, :, 4:12] = 30.0
+        data[:, :, 12:20] = 160.0
+        data = data + rng.normal(0.0, 3.0, data.shape).astype(np.float32)
+        node = AntsAtropos()
+        node.inputs.in_file = make_nifti("phantom.nii.gz", data=data)
+        node.inputs.number_classes = 2
+        node.run()
+        assert os.listdir(system_tmp) == []
+        assert not [f for f in os.listdir(os.getcwd()) if f.startswith("atropos_tmp")]
 
 
 _REPRO_CHILD = """

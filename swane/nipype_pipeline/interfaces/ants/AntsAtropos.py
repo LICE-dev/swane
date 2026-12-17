@@ -1,4 +1,6 @@
 # -*- DISCLAIMER: this file contains code derived from Nipype (https://github.com/nipy/nipype/blob/master/LICENSE)  -*-
+import tempfile
+from contextlib import contextmanager
 from os.path import abspath
 
 from nipype.interfaces.base import (
@@ -14,6 +16,25 @@ from nipype.interfaces.base import (
 from swane.nipype_pipeline.interfaces.ants import match_mask_geometry, thread_env
 
 # antspyx is imported lazily inside _run_interface, as in AntsN4BiasFieldCorrection.
+
+
+@contextmanager
+def _temp_files_in(directory):
+    """Point ``tempfile`` at a new folder inside ``directory``; remove it on exit.
+
+    ``ants.atropos`` (antspyx 0.6.3) has no output prefix: it writes its
+    posteriors under a ``tempfile.mktemp`` prefix, so in the system temp dir,
+    and never removes them. The folder is removed even when Atropos fails, and
+    ``tempfile.tempdir`` is restored, so nothing leaks into the calling process
+    when the node does not run in a fresh one.
+    """
+    previous = tempfile.tempdir
+    with tempfile.TemporaryDirectory(dir=directory, prefix="atropos_tmp_") as tmp:
+        tempfile.tempdir = tmp
+        try:
+            yield tmp
+        finally:
+            tempfile.tempdir = previous
 
 
 # -*- DISCLAIMER: this class extends a Nipype class (nipype.interfaces.base.BaseInterfaceInputSpec)  -*-
@@ -99,18 +120,20 @@ class AntsAtropos(BaseInterface):
             else:
                 mask = (img > 0).clone("float")
 
-            res = ants.atropos(
-                a=img,
-                x=mask,
-                i=self._init_string(),
-                m=self._mrf_string(),
-                c=self._convergence_string(),
-                # Atropos defaults to a clock-seeded random number generator
-                # (--use-random-seed 1), used by the MRF update when
-                # mrf_smoothing > 0; 0 uses its constant seed, so the same
-                # input gives the same segmentation.
-                r=0,
-            )
+            # the probability maps are read into memory before the folder goes
+            with _temp_files_in(runtime.cwd):
+                res = ants.atropos(
+                    a=img,
+                    x=mask,
+                    i=self._init_string(),
+                    m=self._mrf_string(),
+                    c=self._convergence_string(),
+                    # Atropos defaults to a clock-seeded random number generator
+                    # (--use-random-seed 1), used by the MRF update when
+                    # mrf_smoothing > 0; 0 uses its constant seed, so the same
+                    # input gives the same segmentation.
+                    r=0,
+                )
 
         probs = res["probabilityimages"]
         if len(probs) != self.inputs.number_classes:
