@@ -108,3 +108,16 @@ def test_ct_angiography_sinks_noncontrast_ct_with_deterministic_filename(
         assert sink_iface._substitute(dest) == os.path.join(
             str(tmp_path), "results", "r-ct_noncontrast.nii.gz"
         )
+
+
+def test_ct_angiography_conversion_nodes_merge_dose_modulated_series(
+    tmp_path, monkeypatch
+):
+    """Every CT conversion node uses dcm2niix -m 2, so CT dose modulation
+    (kV/mAs varying along the series) does not split a series into volumes."""
+    main = _build_main_for_ct_angiography(tmp_path, monkeypatch, engine="ANTS")
+
+    for name in ("veins_ct_conv", "veins_2conv"):
+        node = main.ct_angiography.get_node(name)
+        assert node is not None, name
+        assert node.inputs.merge_imgs == 2, name
