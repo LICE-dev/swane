@@ -93,9 +93,9 @@ def normalise(log, **paths):
     return out
 
 
-CST = {"name": "cst", "thr": 500, "color": [0, 1, 0]}
+CST = {"name": "cst", "thr": 500, "color": [0, 0, 1]}
 AF = {"name": "af", "thr": 1500, "color": [1, 0, 1]}
-OR = {"name": "or", "thr": 500, "color": [1, 1, 0]}
+OR = {"name": "or", "thr": 500, "color": [0, 1, 0]}
 FX = {"name": "fx", "thr": 500, "color": [0, 1, 1]}
 TRACTS = [CST, AF, OR, FX]
 
@@ -142,7 +142,8 @@ class TestNiftiPathUnchanged:
     """
     The FSL ``.nii.gz`` result path is a contract: waytotal-driven adaptive
     thresholding through the Segment Editor, one segment per tract, one
-    ``tracts_<side>.seg.nrrd`` per hemisphere. It must not move.
+    ``tracts_<side>.seg.nrrd`` per hemisphere that has at least one XTRACT map.
+    It must not move.
     """
 
     def test_tract_model_call_sequence_with_waytotal(
@@ -215,7 +216,8 @@ class TestNiftiPathUnchanged:
                 f"('vtkMRMLSegmentationNode', 'tracts_{side}')"
             )
             expected.append(f"{seg}.CreateDefaultDisplayNodes()")
-            for tract in TRACTS:
+            # Discovered XTRACT maps are loaded in sorted name order.
+            for tract in sorted(TRACTS, key=lambda t: t["name"]):
                 # 400000 * 0.0035 = 1400.0 for af_lh; every other tract falls
                 # back to its own default threshold.
                 threshold = (
@@ -410,18 +412,7 @@ class TestVtpBundleBranch:
         )
         expected.append(f"{seg}.CreateDefaultStorageNode().WriteData(<{seg}>)")
 
-        # The rh side has no file at all, so it keeps producing its (empty)
-        # segmentation exactly as today.
-        expected = [
-            "slicer.mrmlScene.AddNewNodeByClass"
-            "('vtkMRMLSegmentationNode', 'tracts_rh')",
-            f"{seg}.CreateDefaultDisplayNodes()",
-            f"{seg}.CreateClosedSurfaceRepresentation()",
-            f"{seg}.CreateDefaultStorageNode()",
-            f"{seg}.CreateDefaultStorageNode().SetFileName"
-            "('<scene>/tracts_rh.seg.nrrd')",
-            f"{seg}.CreateDefaultStorageNode().WriteData(<{seg}>)",
-        ] + expected
+        # The rh side has no file at all, so no (empty) segmentation is made.
 
         assert normalise(log, dti=dti_dir, scene=scene_dir) == expected
 
@@ -595,3 +586,263 @@ def test_main_export_loads_noncontrast_ct_volume(slicer_script, tmp_path, monkey
     module.main_export()
 
     assert "r-ct_noncontrast" in loaded_volumes
+
+
+class TestXtractTractDiscovery:
+    """Every ``r-<tract>_<side>.nii.gz`` XTRACT map in the DTI folder is found,
+    and each tract gets a colour and a fallback threshold from the table."""
+
+    def test_discovers_only_side_matched_nifti_maps_sorted(
+        self, slicer_script, tmp_path
+    ):
+        module, _ = slicer_script
+        for name in (
+            "r-vof_lh.nii.gz",
+            "r-af_lh.nii.gz",
+            "r-cst_rh.nii.gz",
+            "r-cst_lh_waytotal",
+            "r-FA.nii.gz",
+            "r-ilf_lh.nii",
+            "r-or_lh.vtp",
+            "r-or_lh.conf.json",
+        ):
+            (tmp_path / name).write_bytes(b"")
+
+        assert module.discover_xtract_tracts(str(tmp_path), "lh") == ["af", "vof"]
+        assert module.discover_xtract_tracts(str(tmp_path), "rh") == ["cst"]
+
+    def test_discovery_of_a_missing_dir_is_empty(self, slicer_script, tmp_path):
+        module, _ = slicer_script
+
+        assert module.discover_xtract_tracts(str(tmp_path / "nope"), "lh") == []
+
+    def test_known_tracts_take_the_table_colour_and_threshold(self, slicer_script):
+        module, _ = slicer_script
+
+        tracts = module.build_tract_dicts(["cst", "or", "af"])
+
+        assert tracts["cst"] == {"name": "cst", "thr": 500, "color": [0, 0, 1]}
+        assert tracts["or"] == {"name": "or", "thr": 500, "color": [0, 1, 0]}
+        assert tracts["af"] == {"name": "af", "thr": 1500, "color": [1, 0, 1]}
+
+    def test_every_known_tract_has_a_distinct_colour(self, slicer_script):
+        from swane.config.preference_list import TRACTS as PREF_TRACTS
+
+        module, _ = slicer_script
+        colors = module.TRACT_COLORS
+
+        assert len({tuple(c) for c in colors.values()}) == len(colors)
+        # A tract added to the preferences must not silently fall back.
+        assert set(PREF_TRACTS) <= set(colors)
+
+    def test_unknown_tracts_cycle_fallback_colours_independent_of_input_order(
+        self, slicer_script
+    ):
+        module, _ = slicer_script
+        fallback = module.FALLBACK_TRACT_COLORS
+
+        tracts = module.build_tract_dicts(["zz", "yy", "cst"])
+
+        assert tracts == module.build_tract_dicts(["cst", "zz", "yy"])
+        assert tracts["yy"] == {"name": "yy", "thr": 500, "color": fallback[0]}
+        assert tracts["zz"] == {"name": "zz", "thr": 500, "color": fallback[1]}
+
+
+def added_segments(log):
+    """``(name, color)`` of every segment ``main_tract`` added, in order."""
+    import ast
+
+    marker = ".GetSegmentation().AddEmptySegment("
+    segments = []
+    for line in log:
+        # The SetSelectedSegmentID call quotes the AddEmptySegment result.
+        if marker in line and "SetSelectedSegmentID" not in line:
+            name, _, color = ast.literal_eval(line.split(marker, 1)[1][:-1])
+            segments.append((name, color))
+    return segments
+
+
+OLD = 1_000_000
+NEW = 2_000_000
+
+
+def set_mtime(path, mtime):
+    os.utime(path, (mtime, mtime))
+
+
+class TestMainTractAllXtract:
+    """``main_tract`` loads every XTRACT map found, colour-coded; when a tract
+    has both an XTRACT map and a dipy bundle, the newer file wins."""
+
+    @staticmethod
+    def _dirs(tmp_path):
+        dti_dir = tmp_path / "dti"
+        dti_dir.mkdir()
+        scene_dir = tmp_path / "scene"
+        scene_dir.mkdir()
+        return dti_dir, scene_dir
+
+    def test_main_tract_loads_every_discovered_xtract_tract(
+        self, slicer_script, tmp_path
+    ):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        for name in ("cst", "or", "ilf", "str", "vof"):
+            (dti_dir / f"r-{name}_lh.nii.gz").write_bytes(b"")
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        assert added_segments(log) == [
+            ("cst", [0, 0, 1]),
+            ("ilf", [0, 0.5, 0.5]),
+            ("or", [0, 1, 0]),
+            ("str", [0.5, 0, 0]),
+            ("vof", [0.5, 0.5, 0.5]),
+        ]
+
+    def test_one_sided_tract_keeps_its_union_colour(self, slicer_script, tmp_path):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-zz_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-yy_rh.nii.gz").write_bytes(b"")
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        fallback = module.FALLBACK_TRACT_COLORS
+        assert dict(added_segments(log)) == {"yy": fallback[0], "zz": fallback[1]}
+
+    def test_newer_xtract_wins_over_a_dipy_bundle_of_the_same_tract(
+        self, slicer_script, tmp_path
+    ):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-cst_lh.vtp").write_bytes(b"")
+        (dti_dir / "r-cst_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-or_lh.vtp").write_bytes(b"")
+        set_mtime(dti_dir / "r-cst_lh.vtp", OLD)
+        set_mtime(dti_dir / "r-cst_lh.nii.gz", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert "slicer.util.loadModel('<dti>/r-cst_lh.vtp')" not in calls
+        assert "slicer.util.loadVolume('<dti>/r-cst_lh.nii.gz')" in calls
+        assert added_segments(log) == [("cst", [0, 0, 1])]
+        # No XTRACT map for the optic radiation: its dipy bundle still loads.
+        assert "slicer.util.loadModel('<dti>/r-or_lh.vtp')" in calls
+
+    def test_newer_xtract_fx_skips_the_bilateral_dipy_fornix(
+        self, slicer_script, tmp_path
+    ):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-fx.vtp").write_bytes(b"")
+        (dti_dir / "r-fx_rh.nii.gz").write_bytes(b"")
+        set_mtime(dti_dir / "r-fx.vtp", OLD)
+        set_mtime(dti_dir / "r-fx_rh.nii.gz", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert not any(c.startswith("slicer.util.loadModel(") for c in calls)
+        assert "slicer.util.loadVolume('<dti>/r-fx_rh.nii.gz')" in calls
+        assert added_segments(log) == [("fx", [0, 1, 1])]
+
+    def test_dipy_bundle_set_is_unchanged(self, slicer_script, tmp_path):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        for name in ("cst", "af", "or", "fx", "ilf"):
+            (dti_dir / f"r-{name}_lh.vtp").write_bytes(b"")
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        loaded = [c for c in calls if c.startswith("slicer.util.loadModel('")]
+        assert loaded == [
+            f"slicer.util.loadModel('<dti>/r-{name}_lh.vtp')"
+            for name in ("cst", "af", "or", "fx")
+        ]
+        colors = [c for c in calls if c.endswith(")") and ".SetColor(" in c]
+        assert colors[0].endswith("SetColor(0, 0, 1)")  # cst
+        assert colors[2].endswith("SetColor(0, 1, 0)")  # or
+
+    def test_side_without_maps_writes_no_segmentation(self, slicer_script, tmp_path):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-cst_lh.nii.gz").write_bytes(b"")
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        assert not any("'tracts_rh'" in c for c in log)
+        assert any("'tracts_lh'" in c for c in log)
+
+    def test_newer_dipy_bundle_wins_over_a_stale_xtract_map(
+        self, slicer_script, tmp_path
+    ):
+        # FSL run first, then resumed with dipy: the old map stays in results.
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-cst_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-cst_lh.vtp").write_bytes(b"")
+        (dti_dir / "r-af_lh.nii.gz").write_bytes(b"")
+        set_mtime(dti_dir / "r-cst_lh.nii.gz", OLD)
+        set_mtime(dti_dir / "r-cst_lh.vtp", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert "slicer.util.loadModel('<dti>/r-cst_lh.vtp')" in calls
+        assert "slicer.util.loadVolume('<dti>/r-cst_lh.nii.gz')" not in calls
+        # Other XTRACT tracts on the same side are still loaded.
+        assert added_segments(log) == [("af", [1, 0, 1])]
+
+    def test_same_mtime_xtract_wins(self, slicer_script, tmp_path):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-cst_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-cst_lh.vtp").write_bytes(b"")
+        set_mtime(dti_dir / "r-cst_lh.nii.gz", NEW)
+        set_mtime(dti_dir / "r-cst_lh.vtp", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert "slicer.util.loadModel('<dti>/r-cst_lh.vtp')" not in calls
+        assert added_segments(log) == [("cst", [0, 0, 1])]
+
+    def test_newer_bilateral_dipy_fornix_wins_on_both_sides(
+        self, slicer_script, tmp_path
+    ):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-fx.vtp").write_bytes(b"")
+        (dti_dir / "r-fx_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-fx_rh.nii.gz").write_bytes(b"")
+        set_mtime(dti_dir / "r-fx_lh.nii.gz", OLD)
+        set_mtime(dti_dir / "r-fx_rh.nii.gz", OLD)
+        set_mtime(dti_dir / "r-fx.vtp", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert "slicer.util.loadModel('<dti>/r-fx.vtp')" in calls
+        assert not any("loadVolume" in c for c in calls)
+        assert not any("vtkMRMLSegmentationNode" in c for c in calls)
+
+    def test_bilateral_dipy_fornix_loses_to_any_newer_xtract_side(
+        self, slicer_script, tmp_path
+    ):
+        module, log = slicer_script
+        dti_dir, scene_dir = self._dirs(tmp_path)
+        (dti_dir / "r-fx.vtp").write_bytes(b"")
+        (dti_dir / "r-fx_lh.nii.gz").write_bytes(b"")
+        (dti_dir / "r-fx_rh.nii.gz").write_bytes(b"")
+        set_mtime(dti_dir / "r-fx_lh.nii.gz", OLD)
+        set_mtime(dti_dir / "r-fx.vtp", (OLD + NEW) // 2)
+        set_mtime(dti_dir / "r-fx_rh.nii.gz", NEW)
+
+        module.main_tract(str(dti_dir), str(scene_dir))
+
+        calls = normalise(log, dti=dti_dir, scene=scene_dir)
+        assert "slicer.util.loadModel('<dti>/r-fx.vtp')" not in calls
+        assert added_segments(log) == [("fx", [0, 1, 1]), ("fx", [0, 1, 1])]
