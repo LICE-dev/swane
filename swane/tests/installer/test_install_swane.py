@@ -5120,7 +5120,9 @@ def test_fsl_metal_upstream_present(sh):
     fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
     assert sh("fsl_metal_upstream_present", fsl).returncode == 1
     make_executable(fsl / "bin" / "eddy_metal", "exit 0")
-    assert sh("fsl_metal_upstream_present", fsl).returncode == 0
+    result = sh("fsl_metal_upstream_present", fsl)
+    assert result.returncode == 0
+    assert result.stdout == "%s\n" % (fsl / "bin" / "eddy_metal")
     _manifest(fsl, "bin/eddy_metal")
     assert sh("fsl_metal_upstream_present", fsl).returncode == 1
 
@@ -5132,7 +5134,9 @@ def test_fsl_metal_upstream_present_patched_bedpostx(sh):
     make_executable(
         fsl / "bin" / "bedpostx", "# ---- Apple Silicon Metal GPU Fast Path ----"
     )
-    assert sh("fsl_metal_upstream_present", fsl).returncode == 0
+    result = sh("fsl_metal_upstream_present", fsl)
+    assert result.returncode == 0
+    assert result.stdout == "%s\n" % (fsl / "bin" / "bedpostx")
 
 
 def test_fsl_metal_manifest_version(sh):
@@ -5784,6 +5788,7 @@ def test_fsl_metal_step_upstream_present(sh, stub):
     result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
     assert result.returncode == 0, result.stderr
     assert _state(result) == "existing-upstream|-"
+    assert "(found %s)" % (fsl / "bin" / "eddy_metal") in result.stderr
     assert stub.calls("curl") == []
     assert _tree(fsl) == before
 

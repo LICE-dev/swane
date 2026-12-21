@@ -1984,15 +1984,21 @@ fsl_metal_in_manifest() {
 
 # fsl_metal_upstream_present FSLDIR: return 0 if fsl-metal's own package was
 # installed into FSLDIR: its Metal binaries without our manifest listing
-# them, or FSL's bedpostx replaced by its Metal version.
+# them, or FSL's bedpostx replaced by its Metal version. Prints the file
+# that gave it away.
 fsl_metal_upstream_present() {
     local name
     for name in eddy_metal xfibres_gpu; do
         if [ -e "$1/bin/$name" ] && ! fsl_metal_in_manifest "$1" "bin/$name"; then
+            printf '%s\n' "$1/bin/$name"
             return 0
         fi
     done
-    [ -f "$1/bin/bedpostx" ] && grep -qF 'Metal GPU Fast Path' "$1/bin/bedpostx"
+    if [ -f "$1/bin/bedpostx" ] && grep -F 'Metal GPU Fast Path' "$1/bin/bedpostx" >/dev/null; then
+        printf '%s\n' "$1/bin/bedpostx"
+        return 0
+    fi
+    return 1
 }
 
 # fsl_metal_needs_privileges FSLDIR: return 0 if writing the tools into
@@ -2401,7 +2407,7 @@ fsl_metal_offer() {
 #   otherwise offered (fsl_metal_offer) and installed.
 # Sets FSL_METAL_RESULT_*; call it directly, not inside $(...).
 fsl_metal_step() {
-    local fsldir="$FSL_RESULT_DIR" reason status
+    local fsldir="$FSL_RESULT_DIR" reason status found
     fsl_metal_set_result "" ""
     if ! fsl_metal_platform_ok; then
         if [ "$(uname -s)" = "Darwin" ]; then
@@ -2453,8 +2459,8 @@ fsl_metal_step() {
             fsl_metal_set_result failed "$FSL_METAL_VERSION"
             return 0
         fi
-    elif fsl_metal_upstream_present "$fsldir"; then
-        log_info "fsl-metal's own package is already installed in $fsldir: left as it is"
+    elif found="$(fsl_metal_upstream_present "$fsldir")"; then
+        log_info "fsl-metal's own package is already installed in $fsldir (found $found): left as it is"
         fsl_metal_set_result existing-upstream -
         return 0
     elif ! fsl_metal_offer "$fsldir"; then
