@@ -2550,7 +2550,7 @@ fsl_metal_offer() {
 #   otherwise offered (fsl_metal_offer) and installed.
 # Sets FSL_METAL_RESULT_*; call it directly, not inside $(...).
 fsl_metal_step() {
-    local fsldir="$FSL_RESULT_DIR" reason status found
+    local fsldir="$FSL_RESULT_DIR" reason status found option=""
     fsl_metal_set_result "" ""
     if ! fsl_metal_platform_ok; then
         if [ "$(uname -s)" = "Darwin" ]; then
@@ -2559,6 +2559,18 @@ fsl_metal_step() {
                     log_info "The FSL Metal tools need macOS $FSL_METAL_MIN_MACOS or later: not offered"
                     ;;
             esac
+        fi
+        # An option given here does nothing: say so, without failing (the
+        # same command line may be used on every machine).
+        if [ "$FSL_METAL" = "1" ]; then
+            option="--fsl-metal"
+        elif [ "$NO_FSL_METAL" = "1" ]; then
+            option="--no-fsl-metal"
+        elif [ "$REMOVE_FSL_METAL" = "1" ]; then
+            option="--remove-fsl-metal"
+        fi
+        if [ -n "$option" ]; then
+            log_info "$option ignored: the FSL Metal tools need macOS $FSL_METAL_MIN_MACOS or later on Apple Silicon"
         fi
         return 0
     fi

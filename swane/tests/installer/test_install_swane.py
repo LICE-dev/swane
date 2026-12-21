@@ -5852,6 +5852,40 @@ def test_fsl_metal_step_no_line_off_apple_silicon(sh, stub, system, machine, ver
     assert stub.calls("curl") == []
 
 
+@pytest.mark.parametrize(
+    "option, variable",
+    [
+        ("--fsl-metal", "FSL_METAL"),
+        ("--no-fsl-metal", "NO_FSL_METAL"),
+        ("--remove-fsl-metal", "REMOVE_FSL_METAL"),
+    ],
+)
+@pytest.mark.parametrize("system, machine", [("Linux", "x86_64"), ("Darwin", "x86_64")])
+def test_fsl_metal_step_off_apple_silicon_says_an_option_is_ignored(
+    sh, stub, system, machine, option, variable
+):
+    fsl = _ready_fsl(sh, stub)
+    stub.platform(system, machine)
+    result = sh.code(
+        'FSL_RESULT_DIR="$FSLD"; fsl_metal_step; printf "[%s]" "$FSL_METAL_RESULT_STATE"',
+        env={"FSLD": fsl, variable: "1"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "[]"
+    assert (
+        "%s ignored: the FSL Metal tools need macOS 14.0 or later on Apple Silicon" % option
+    ) in result.stderr
+    assert stub.calls("curl") == []
+
+
+def test_fsl_metal_step_off_apple_silicon_is_silent_without_options(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    stub.platform("Linux", "x86_64")
+    result = sh.code('FSL_RESULT_DIR="$FSLD"; fsl_metal_step', env={"FSLD": fsl})
+    assert result.returncode == 0, result.stderr
+    assert "Metal" not in result.stderr
+
+
 def test_fsl_metal_step_old_macos_says_why(sh, stub):
     fsl = _ready_fsl(sh, stub)
     result = _metal_step(sh, stub, fsl, version="13.6", env={"FSL_METAL": "1"})
