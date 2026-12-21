@@ -12,6 +12,10 @@
 # EXPECT_CONDA_TENSORFLOW is "true" (macOS Intel), TensorFlow; then deactivates it and checks that the
 # FSL hook undid its changes.
 #
+# Optional, for the macOS arm64 legs: EXPECT_FSL_METAL (installed or
+# existing), the FSL Metal state the summary must report; the tools are then
+# checked too.
+#
 # Optional, for the update-path phases: EXPECT_FSLDIR, the
 # FSLDIR the hook must set; EXPECT_INSTALLER_FSL=false for an FSL this
 # installer did not make (no installer marker in it; default: marker
@@ -141,6 +145,40 @@ for tool in bet flirt convert_xfm fnirt invwarp mcflirt susan slicetimer \
     checked=$((checked + 1))
 done
 echo "$checked FSL wrappers checked in $wrappers"
+
+# The FSL Metal tools (macOS arm64 legs): EXPECT_FSL_METAL is the state the
+# summary must report (installed or existing). They must be on PATH through
+# their own wrappers, recorded in the manifest at the installer's pinned
+# version, pass the installer's own fsl_metal_check, and leave FSL's
+# classic bedpostx as it was (not fsl-metal's Metal one).
+if [ -n "${EXPECT_FSL_METAL:-}" ]; then
+    # shellcheck disable=SC2016 # expanded by the inner bash
+    metal_version="$(bash -c '. installer/install_swane.sh && printf "%s" "$FSL_METAL_VERSION"')" ||
+        fail "Could not read FSL_METAL_VERSION from the installer"
+    grep -qxF "SWANe installer: FSL-Metal $metal_version $EXPECT_FSL_METAL" "$summary" ||
+        fail "Expected 'SWANe installer: FSL-Metal $metal_version $EXPECT_FSL_METAL' in the summary"
+    manifest="$FSLDIR/etc/swane-fsl-metal"
+    [ -f "$manifest" ] || fail "No FSL Metal manifest $manifest"
+    cat "$manifest"
+    [ "$(sed -n 's/^version=//p' "$manifest")" = "$metal_version" ] ||
+        fail "The manifest $manifest does not record version $metal_version"
+    for tool in eddy_metal xfibres_gpu probtrackx2_gpu bedpostx_metal; do
+        resolved="$(command -v "$tool")" || fail "$tool is not on PATH"
+        [ "$resolved" = "$wrappers/$tool" ] || fail "$tool resolves to $resolved, not $wrappers/$tool"
+        grep -qxF "file=bin/$tool" "$manifest" || fail "bin/$tool is not in $manifest"
+    done
+    if grep -qF 'Metal GPU Fast Path' "$FSLDIR/bin/bedpostx"; then
+        fail "$FSLDIR/bin/bedpostx is fsl-metal's: FSL's classic bedpostx must stay the default"
+    fi
+    # shellcheck disable=SC2016 # expanded by the inner bash
+    reason="$(bash -c '. installer/install_swane.sh && fsl_metal_check "$1"' _ "$FSLDIR")" ||
+        fail "fsl_metal_check failed in $FSLDIR: $reason"
+    echo "--- eddy_metal without arguments (first lines):"
+    # sed reads everything (head would stop early: SIGPIPE under pipefail).
+    output="$(eddy_metal </dev/null 2>&1 || true)"
+    printf '%s\n' "$output" | sed -n '1,5p'
+    echo "FSL Metal tools $metal_version checked in $FSLDIR"
+fi
 
 # run_usage TOOL: the output of TOOL without arguments (FSL's tools print
 # their usage and exit non-zero then, so only the text tells they ran).

@@ -212,8 +212,12 @@ def test_main_defaults_ignore_the_environment(sh):
         "install_flow() { :; }; "
         'main; printf "%s|" "$ASSUME_YES" "$ACCEPT_FSL_LICENSE" "$NO_FSL" '
         '"$SWANE_SPEC" "$MINIFORGE_PREFIX" "$MINIFORGE_PREFIX_SET" '
-        '"$CONDA_ROOT_OPTION" "$SWANE_INSTALL_DIR"',
+        '"$CONDA_ROOT_OPTION" "$SWANE_INSTALL_DIR" '
+        '"$FSL_METAL" "$NO_FSL_METAL" "$REMOVE_FSL_METAL"',
         env={
+            "FSL_METAL": "1",
+            "NO_FSL_METAL": "1",
+            "REMOVE_FSL_METAL": "1",
             "ASSUME_YES": "1",
             "ACCEPT_FSL_LICENSE": "1",
             "NO_FSL": "1",
@@ -225,7 +229,7 @@ def test_main_defaults_ignore_the_environment(sh):
         },
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "0|0|0|swane|%s/miniforge3|0|||" % sh.home
+    assert result.stdout == "0|0|0|swane|%s/miniforge3|0|||0|0|0|" % sh.home
 
 
 def test_original_path_is_recorded_at_source_time(sh):
@@ -5028,3 +5032,908 @@ def test_main_conda_root_option_picks_that_conda(sh, stub):
     assert "Conda: %s (--conda-root)" % world.root in result.stderr
     assert result.stdout.splitlines()[0] == "SWANe installer: conda %s" % world.root
     assert not (other / "envs").exists()
+
+
+# ---------------------------------------------------------------------------
+# FSL Metal tools (macOS Apple Silicon)
+# ---------------------------------------------------------------------------
+
+FSL_METAL_OPTIONS = {
+    "--fsl-metal": "FSL_METAL",
+    "--no-fsl-metal": "NO_FSL_METAL",
+    "--remove-fsl-metal": "REMOVE_FSL_METAL",
+}
+
+
+@pytest.mark.parametrize("option", sorted(FSL_METAL_OPTIONS))
+def test_parse_args_fsl_metal_options(sh, option):
+    result = sh.code(
+        'parse_args "$OPT"; printf "%s|" "$FSL_METAL" "$NO_FSL_METAL" "$REMOVE_FSL_METAL"',
+        env={"OPT": option},
+    )
+    assert result.returncode == 0, result.stderr
+    values = dict(zip(("FSL_METAL", "NO_FSL_METAL", "REMOVE_FSL_METAL"), result.stdout.split("|")))
+    for name, value in values.items():
+        assert value == ("1" if name == FSL_METAL_OPTIONS[option] else "0"), name
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--fsl-metal", "--no-fsl-metal"],
+        ["--fsl-metal", "--remove-fsl-metal"],
+        ["--no-fsl-metal", "--remove-fsl-metal"],
+    ],
+)
+def test_parse_args_fsl_metal_options_are_exclusive(sh, args):
+    result = sh("main", *args)
+    assert result.returncode == 2
+    assert "cannot be used together" in result.stderr
+
+
+def test_usage_mentions_fsl_metal_options(sh):
+    result = sh("usage")
+    assert result.returncode == 0
+    for option in FSL_METAL_OPTIONS:
+        assert option in result.stdout
+
+
+def _stub_macos(stub, machine="arm64", version="15.1"):
+    """Stub ``uname`` (Darwin, ``machine``) and a ``sw_vers`` printing ``version``."""
+    stub.platform("Darwin", machine)
+    return stub("sw_vers", 'printf "%%s\\n" %s' % bash_quote(version))
+
+
+@pytest.mark.parametrize(
+    "system, machine, version, expected",
+    [
+        ("Darwin", "arm64", "14.0", 0),
+        ("Darwin", "arm64", "15.3.1", 0),
+        ("Darwin", "arm64", "13.6", 1),
+        ("Darwin", "x86_64", "15.0", 1),
+        ("Linux", "aarch64", "15.0", 1),
+    ],
+)
+def test_fsl_metal_platform_ok(sh, stub, system, machine, version, expected):
+    stub.platform(system, machine)
+    sw_vers = stub("sw_vers", 'printf "%%s\\n" %s' % bash_quote(version))
+    result = sh("fsl_metal_platform_ok", env={"SWANE_SW_VERS": sw_vers})
+    assert result.returncode == expected, result.stderr
+
+
+def test_fsl_metal_platform_ok_without_sw_vers(sh, stub):
+    stub.platform("Darwin", "arm64")
+    result = sh("fsl_metal_platform_ok", env={"SWANE_SW_VERS": sh.tmp / "missing"})
+    assert result.returncode == 1
+
+
+def _manifest(fsldir, *files, version="1.0.20260423"):
+    path = fsldir / "etc" / "swane-fsl-metal"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "version=%s\n" % version + "".join("file=%s\n" % name for name in files)
+    )
+    return path
+
+
+def test_fsl_metal_upstream_present(sh):
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 1
+    make_executable(fsl / "bin" / "eddy_metal", "exit 0")
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 0
+    _manifest(fsl, "bin/eddy_metal")
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 1
+
+
+def test_fsl_metal_upstream_present_patched_bedpostx(sh):
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    make_executable(fsl / "bin" / "bedpostx", "echo classic")
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 1
+    make_executable(
+        fsl / "bin" / "bedpostx", "# ---- Apple Silicon Metal GPU Fast Path ----"
+    )
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 0
+
+
+def test_fsl_metal_manifest_version(sh):
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    assert sh("fsl_metal_manifest_version", fsl).returncode == 1
+    _manifest(fsl, "bin/eddy_metal", version="1.0.20260309")
+    result = sh("fsl_metal_manifest_version", fsl)
+    assert result.returncode == 0
+    assert result.stdout == "1.0.20260309\n"
+
+
+def test_fsl_metal_manifest_files_skips_unsafe_lines(sh):
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    _manifest(
+        fsl,
+        "bin/eddy_metal",
+        "../outside",
+        "/etc/passwd",
+        "bin/../../x",
+        "",
+        "share/fsl/bin/eddy_metal",
+        # Inside FSLDIR, but never written by this installer: FSL's own.
+        "bin/eddy",
+        "share/fsl/bin/bet",
+        "etc/fslversion",
+    )
+    result = sh("fsl_metal_manifest_files", fsl)
+    assert result.returncode == 0
+    assert result.stdout.splitlines() == ["bin/eddy_metal", "share/fsl/bin/eddy_metal"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+@pytest.mark.parametrize("readonly", ["bin", "share/fsl/bin", "etc"])
+def test_fsl_metal_needs_privileges(sh, readonly):
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    (fsl / "bin").mkdir(exist_ok=True)
+    assert sh("fsl_metal_needs_privileges", fsl).returncode == 1
+    target = fsl / readonly
+    target.chmod(0o555)
+    try:
+        assert sh("fsl_metal_needs_privileges", fsl).returncode == 0
+    finally:
+        target.chmod(0o755)
+
+
+def test_fsl_metal_needs_privileges_not_as_root(sh, stub):
+    """As root (``id -u`` prints 0) nothing needs sudo."""
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    stub("id", "echo 0")
+    assert sh("fsl_metal_needs_privileges", fsl).returncode == 1
+
+
+FSL_METAL_URL = (
+    "https://github.com/neurolabusc/fsl-metal/releases/download/"
+    "0.9.20260227/fsl_metal_1.0.20260423.pkg"
+)
+FSL_METAL_SHA256 = "31f6d44e489e3e955af0274f340785fa2315eabfb17efd65c7c9ed6e4e05bb90"
+#: ``pkgutil --check-signature`` output of the pinned package (its shape on
+#: macOS; fingerprints and dates left out).
+FSL_METAL_SIGNATURE = (
+    'Package "fsl_metal_1.0.20260423.pkg":\n'
+    "   Status: signed by a developer certificate issued by Apple for distribution\n"
+    "   Notarization: trusted by the Apple notary service\n"
+    "   Certificate Chain:\n"
+    "    1. Developer ID Installer: Christopher Rorden (68BQDQS28R)\n"
+    "    2. Developer ID Certification Authority\n"
+    "    3. Apple Root CA\n"
+)
+#: Payload files of the package (the installer uses all but bedpostx_gpu;
+#: the fake package also holds an AppleDouble file it ignores).
+FSL_METAL_PAYLOAD = (
+    "eddy_metal",
+    "xfibres_gpu",
+    "probtrackx2_gpu",
+    "bedpostx",
+    "bedpostx_gpu",
+)
+
+
+def _stub_fsl_metal_pkg(
+    sh,
+    stub,
+    digest=FSL_METAL_SHA256,
+    signature=FSL_METAL_SIGNATURE,
+    signature_status=0,
+    payload=FSL_METAL_PAYLOAD,
+    payload_bodies=None,
+    curl_status=0,
+):
+    """Stub the download and the macOS tools that verify and expand the pkg.
+
+    ``curl -o OUT URL`` writes a dummy package (or exits ``curl_status``);
+    ``shasum -a 256 F`` prints ``digest``; ``pkgutil --check-signature``
+    prints ``signature`` and exits ``signature_status``; ``pkgutil
+    --expand-full PKG DEST`` creates ``DEST/fsl_metal_component.pkg/Payload``
+    holding ``payload`` (executable scripts: ``payload_bodies[name]`` or
+    ``echo <name>``) and an AppleDouble ``._eddy_metal``.
+    """
+    bodies = dict(payload_bodies or {})
+    source = sh.tmp / "fake-payload"
+    source.mkdir(exist_ok=True)
+    for name in payload:
+        make_executable(source / name, bodies.get(name, "echo %s" % name))
+    (source / "._eddy_metal").write_text("appledouble")
+    stub(
+        "curl",
+        'out=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '    case "$1" in -o) out="$2"; shift ;; esac\n'
+        "    shift\n"
+        "done\n"
+        "[ %d = 0 ] || exit %d\n"
+        'printf "pkg" > "$out"' % (curl_status, curl_status),
+    )
+    stub("shasum", 'printf "%%s  %%s\\n" %s "$3"' % bash_quote(digest))
+    stub(
+        "pkgutil",
+        'case "$1" in\n'
+        "    --check-signature) printf '%%s' %s; exit %d ;;\n"
+        '    --expand-full) mkdir -p "$3/fsl_metal_component.pkg/Payload"; '
+        'cp -p %s/* %s/._eddy_metal "$3/fsl_metal_component.pkg/Payload/" ;;\n'
+        "    *) exit 2 ;;\n"
+        "esac"
+        % (
+            bash_quote(signature),
+            signature_status,
+            bash_quote(str(source)),
+            bash_quote(str(source)),
+        ),
+    )
+
+
+def _fetch(sh):
+    work = sh.tmp / "work"
+    work.mkdir(exist_ok=True)
+    return work, sh("fsl_metal_fetch", work)
+
+
+def test_fsl_metal_fetch_ok(sh, stub):
+    _stub_fsl_metal_pkg(sh, stub)
+    work, result = _fetch(sh)
+    assert result.returncode == 0, result.stderr
+    payload = result.stdout.strip()
+    assert payload == str(work / "expanded" / "fsl_metal_component.pkg" / "Payload")
+    assert stub.calls("curl")[0].endswith(" " + FSL_METAL_URL)
+    assert stub.calls("shasum")[0].startswith("shasum -a 256 ")
+    assert [c.split()[1] for c in stub.calls("pkgutil")] == [
+        "--check-signature",
+        "--expand-full",
+    ]
+
+
+def test_fsl_metal_fetch_rejects_checksum(sh, stub):
+    _stub_fsl_metal_pkg(sh, stub, digest="a" * 64)
+    work, result = _fetch(sh)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "checksum" in (work / "error").read_text()
+    assert stub.calls("pkgutil") == []
+
+
+@pytest.mark.parametrize(
+    "signature, status",
+    [
+        ('Package "fsl_metal.pkg":\n   Status: no signature\n', 1),
+        (FSL_METAL_SIGNATURE.replace("(68BQDQS28R)", "(ABCDE12345)"), 0),
+        (
+            FSL_METAL_SIGNATURE.replace(
+                "signed by a developer certificate issued by Apple for distribution",
+                "signed by a certificate untrusted",
+            ),
+            0,
+        ),
+        (FSL_METAL_SIGNATURE, 1),
+    ],
+)
+def test_fsl_metal_fetch_rejects_signature(sh, stub, signature, status):
+    _stub_fsl_metal_pkg(sh, stub, signature=signature, signature_status=status)
+    work, result = _fetch(sh)
+    assert result.returncode == 1
+    assert "signature" in (work / "error").read_text()
+    assert not any("--expand-full" in c for c in stub.calls("pkgutil"))
+
+
+def test_fsl_metal_fetch_rejects_incomplete_payload(sh, stub):
+    _stub_fsl_metal_pkg(
+        sh, stub, payload=[n for n in FSL_METAL_PAYLOAD if n != "bedpostx"]
+    )
+    work, result = _fetch(sh)
+    assert result.returncode == 1
+    assert "has no bedpostx" in (work / "error").read_text()
+
+
+def test_fsl_metal_stage_leaves_out_bedpostx_gpu(sh):
+    """fsl-metal's bedpostx_gpu only execs $FSLDIR/bin/bedpostx on Apple
+    Silicon, FSL's classic one here: it is not added."""
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    tree = _tree(stage)
+    assert sorted(p for p in tree if p.startswith("bin/")) == sorted(
+        "bin/" + n for n in FSL_METAL_NAMES
+    )
+    assert not any(b"echo bedpostx_gpu" in content for content in tree.values())
+
+
+def test_fsl_metal_fetch_download_failure(sh, stub):
+    _stub_fsl_metal_pkg(sh, stub, curl_status=22)
+    work, result = _fetch(sh)
+    assert result.returncode == 1
+    assert FSL_METAL_URL in (work / "error").read_text()
+    assert stub.calls("shasum") == []
+
+
+#: Every path the installer adds to an FSL, relative to FSLDIR.
+FSL_METAL_NAMES = (
+    "eddy_metal",
+    "xfibres_gpu",
+    "probtrackx2_gpu",
+    "bedpostx_metal",
+)
+FSL_METAL_ADDED = tuple("bin/" + n for n in FSL_METAL_NAMES) + tuple(
+    "share/fsl/bin/" + n for n in FSL_METAL_NAMES
+)
+
+
+def _payload(tmp, bodies=None):
+    """A payload directory as fsl-metal's package expands (scripts as binaries)."""
+    bodies = dict(bodies or {})
+    payload = tmp / "payload"
+    for name in FSL_METAL_PAYLOAD:
+        make_executable(payload / name, bodies.get(name, "echo %s" % name))
+    (payload / "._eddy_metal").write_text("appledouble")
+    return payload
+
+
+def _metal_fsl(path, version="6.0.7.8"):
+    """A fake FSL with bin/bedpostx, bin/eddy, bin/fslmaths and its wrappers."""
+    fsl = _make_fsl(path, version)
+    for name in ("bedpostx", "eddy", "fslmaths"):
+        make_executable(fsl / "bin" / name, "echo classic %s" % name)
+    return fsl
+
+
+def _tree(path):
+    """{relative path: bytes} of every file under ``path``."""
+    return {
+        str(p.relative_to(path)): p.read_bytes()
+        for p in sorted(path.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _stage(sh, fsl, bodies=None):
+    stage = sh.tmp / "stage"
+    result = sh("fsl_metal_stage", _payload(sh.tmp, bodies), stage, fsl)
+    assert result.returncode == 0, result.stderr
+    return stage
+
+
+def test_fsl_metal_stage_tree(sh):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    files = sorted(_tree(stage))
+    assert files == sorted(FSL_METAL_ADDED + ("etc/swane-fsl-metal",))
+    assert (stage / "bin" / "bedpostx_metal").read_text().endswith("echo bedpostx\n")
+    for name in FSL_METAL_NAMES:
+        assert os.access(stage / "bin" / name, os.X_OK)
+        assert os.access(stage / "share" / "fsl" / "bin" / name, os.X_OK)
+    assert (stage / "share" / "fsl" / "bin" / "bedpostx_metal").read_text() == (
+        "#!/usr/bin/env bash\nexec '%s/bin/bedpostx_metal' \"$@\"\n" % fsl
+    )
+    assert (stage / "etc" / "swane-fsl-metal").read_text() == (
+        "version=1.0.20260423\n" + "".join("file=%s\n" % p for p in FSL_METAL_ADDED)
+    )
+
+
+def _copy(sh, fsl, stage, env=None):
+    return sh("fsl_metal_copy", stage, fsl, env=env)
+
+
+def test_fsl_metal_copy_user_writable(sh, stub):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    before = _tree(fsl)
+    stage = _stage(sh, fsl)
+    stub("sudo", '"$@"')
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 0, result.stdout + result.stderr
+    after = _tree(fsl)
+    assert {k: v for k, v in after.items() if k in before} == before
+    assert sorted(set(after) - set(before)) == sorted(
+        FSL_METAL_ADDED + ("etc/swane-fsl-metal",)
+    )
+    assert stub.calls("sudo") == []
+    for name in FSL_METAL_NAMES:
+        assert os.access(fsl / "bin" / name, os.X_OK)
+
+
+def test_fsl_metal_copy_refuses_collision(sh):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "bedpostx_metal", "echo mine")
+    before = _tree(fsl)
+    stage = _stage(sh, fsl)
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 1
+    assert "bin/bedpostx_metal" in result.stdout
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_copy_replaces_its_own_files(sh):
+    """Files the manifest lists are ours: a reinstall may overwrite them."""
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    assert _copy(sh, fsl, stage).returncode == 0
+    (fsl / "bin" / "eddy_metal").write_text("old")
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (fsl / "bin" / "eddy_metal").read_text().endswith("echo eddy_metal\n")
+
+
+def _stub_root_tools(stub, fsl):
+    """sudo runs the command as if root (write access restored first), stat
+    prints the owner of $FSLDIR/bin, chown only logs."""
+    stub("sudo", 'chmod -R u+w %s; "$@"' % bash_quote(str(fsl)))
+    stub("stat", 'echo "0:0"')
+    stub("chown", "exit 0")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_fsl_metal_install_mixed_ownership_uses_sudo_for_all(sh, stub):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    _stub_root_tools(stub, fsl)
+    (fsl / "share" / "fsl" / "bin").chmod(0o555)
+    try:
+        result = _copy(sh, fsl, stage)
+    finally:
+        (fsl / "share" / "fsl" / "bin").chmod(0o755)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Administrator rights (sudo)" in result.stderr
+    copies = [c for c in stub.calls("sudo") if c.startswith("sudo cp ")]
+    assert len(copies) == len(FSL_METAL_ADDED) + 1
+    chowns = [c for c in stub.calls("sudo") if c.startswith("sudo chown 0:0 ")]
+    assert len(chowns) == len(FSL_METAL_ADDED) + 1
+    assert stub.calls("stat")[0] == "stat -f %u:%g " + str(fsl / "bin")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+@pytest.mark.parametrize("sudo", ["fails", "missing"])
+def test_fsl_metal_install_sudo_failure_writes_nothing(sh, stub, sudo):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    stub("stat", 'echo "0:0"')
+    if sudo == "fails":
+        stub("sudo", "exit 1")
+    (fsl / "bin").chmod(0o555)
+    try:
+        before = _tree(fsl)
+        result = _copy(sh, fsl, stage)
+        after = _tree(fsl)
+    finally:
+        (fsl / "bin").chmod(0o755)
+    assert result.returncode == 1
+    assert result.stdout.strip()
+    assert after == before
+
+
+def test_fsl_metal_install_fsldir_with_spaces(sh):
+    fsl = _metal_fsl(sh.tmp / "My FSL")
+    stage = _stage(sh, fsl, bodies={"eddy_metal": "echo ok"})
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 0, result.stdout + result.stderr
+    run = sh.code('"$W"', env={"W": fsl / "share" / "fsl" / "bin" / "eddy_metal"})
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == "ok\n"
+
+
+def test_fsl_metal_remove_only_manifest_files(sh):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    before = _tree(fsl)
+    assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
+    make_executable(fsl / "bin" / "user_file", "echo mine")
+    result = sh("fsl_metal_remove", fsl)
+    assert result.returncode == 0, result.stdout + result.stderr
+    after = _tree(fsl)
+    assert "bin/user_file" in after
+    del after["bin/user_file"]
+    assert after == before
+
+
+def test_fsl_metal_remove_without_manifest_does_nothing(sh):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    before = _tree(fsl)
+    assert sh("fsl_metal_remove", fsl).returncode == 0
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_remove_ignores_paths_outside_fsldir(sh):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    victim = sh.tmp / "victim"
+    victim.write_text("keep")
+    _manifest(fsl, "../victim", str(victim))
+    assert sh("fsl_metal_remove", fsl).returncode == 0
+    assert victim.read_text() == "keep"
+    assert not (fsl / "etc" / "swane-fsl-metal").exists()
+
+
+def _checkable_fsl(sh, bodies=None, script=None):
+    """A fake FSL with the Metal tools in place (binaries are scripts)."""
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "imtest", "echo 1")
+    bodies = dict(bodies or {})
+    for name in ("eddy_metal", "xfibres_gpu", "probtrackx2_gpu"):
+        make_executable(
+            fsl / "bin" / name,
+            bodies.get(name, 'echo "Usage: %s [options]"; exit 1' % name),
+        )
+    make_executable(
+        fsl / "bin" / "bedpostx_metal",
+        script
+        or (
+            '[ -x "${FSLDIR}/bin/xfibres_gpu" ] && "${FSLDIR}/bin/fslmaths" x\n'
+            '"$FSLDIR/bin/imtest" y'
+        ),
+    )
+    for name in FSL_METAL_NAMES:
+        make_executable(fsl / "share" / "fsl" / "bin" / name, "exit 0")
+    return fsl
+
+
+def test_fsl_metal_check_ok(sh):
+    fsl = _checkable_fsl(sh)
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ""
+
+
+def test_fsl_metal_check_runs_with_fsldir_set(sh):
+    fsl = _checkable_fsl(sh, bodies={"eddy_metal": '[ "$FSLDIR" = "$EXPECT" ]'})
+    result = sh("fsl_metal_check", fsl, env={"EXPECT": fsl, "FSLDIR": None})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_fsl_metal_check_dyld_failure(sh):
+    fsl = _checkable_fsl(
+        sh,
+        bodies={
+            "eddy_metal": "echo 'dyld[123]: Library not loaded: @rpath/libfsl-topup.so' >&2\n"
+            "kill -ABRT $$"
+        },
+    )
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 1
+    assert result.stdout.startswith("eddy_metal: ")
+    assert "Library not loaded: @rpath/libfsl-topup.so" in result.stdout
+
+
+def test_fsl_metal_check_signal_without_message(sh):
+    fsl = _checkable_fsl(sh, bodies={"probtrackx2_gpu": "kill -SEGV $$"})
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 1
+    assert result.stdout.startswith("probtrackx2_gpu: ")
+
+
+@pytest.mark.parametrize(
+    "reference", ['"${FSLDIR}/bin/fsl_sub" x', '"$FSLDIR/bin/fsl_sub" x']
+)
+def test_fsl_metal_check_missing_script_tool(sh, reference):
+    fsl = _checkable_fsl(sh, script=reference)
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 1
+    assert "bedpostx_metal" in result.stdout
+    assert "fsl_sub" in result.stdout
+
+
+def test_fsl_metal_check_times_out_a_hanging_binary(sh):
+    fsl = _checkable_fsl(sh, bodies={"xfibres_gpu": "sleep 600"})
+    result = sh(
+        "fsl_metal_check", fsl, env={"FSL_METAL_CHECK_TIMEOUT": "2"}, timeout=20
+    )
+    assert result.returncode == 1
+    assert result.stdout.startswith("xfibres_gpu: ")
+    assert "timed out" in result.stdout
+
+
+def test_run_with_timeout_returns_the_status(sh):
+    result = sh("run_with_timeout", 5, "bash", "-c", "echo out; echo err >&2; exit 3")
+    assert result.returncode == 3
+    assert result.stdout == "out\nerr\n"
+
+
+def _metal_step(sh, stub, fsl, env=None, tty=None, machine="arm64", version="15.1"):
+    """Run fsl_metal_step with SWANe's FSL in ``fsl``; stdout ends with
+    ``<state>|<version>``, then the summary warnings."""
+    sw_vers = _stub_macos(stub, machine=machine, version=version)
+    snippet = (
+        'FSL_RESULT_DIR="$FSLD"; FSL_RESULT_VERSION=6.0.7.8; '
+        'fsl_metal_step; printf "%s|%s\\n%s" "$FSL_METAL_RESULT_STATE" '
+        '"$FSL_METAL_RESULT_VERSION" "$SUMMARY_WARNINGS"'
+    )
+    base = {"FSLD": fsl if fsl is not None else "", "SWANE_SW_VERS": sw_vers}
+    return sh.code(snippet, env=dict(base, **(env or {})), tty=tty)
+
+
+def _state(result):
+    return result.stdout.splitlines()[0]
+
+
+def _ready_fsl(sh, stub, bodies=None):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    _stub_fsl_metal_pkg(sh, stub, payload_bodies=bodies)
+    return fsl
+
+
+@pytest.mark.parametrize(
+    "system, machine, version",
+    [("Linux", "x86_64", "15.1"), ("Darwin", "x86_64", "15.1"), ("Darwin", "arm64", "13.6")],
+)
+def test_fsl_metal_step_no_line_off_apple_silicon(sh, stub, system, machine, version):
+    fsl = _ready_fsl(sh, stub)
+    sw_vers = stub("sw_vers", 'printf "%%s\\n" %s' % bash_quote(version))
+    stub.platform(system, machine)
+    result = sh.code(
+        'FSL_RESULT_DIR="$FSLD"; fsl_metal_step; printf "[%s]" "$FSL_METAL_RESULT_STATE"',
+        env={"FSLD": fsl, "SWANE_SW_VERS": sw_vers, "FSL_METAL": "1"},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "[]"
+    assert stub.calls("curl") == []
+
+
+def test_fsl_metal_step_old_macos_says_why(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    result = _metal_step(sh, stub, fsl, version="13.6", env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "|"
+    assert "macOS 14.0" in result.stderr
+
+
+def test_fsl_metal_step_without_fsl_skips(sh, stub):
+    _stub_fsl_metal_pkg(sh, stub)
+    result = _metal_step(sh, stub, None, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "skipped|-"
+    assert stub.calls("curl") == []
+
+
+def test_fsl_metal_step_yes_does_not_install(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    before = _tree(fsl)
+    result = _metal_step(sh, stub, fsl, env={"ASSUME_YES": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "skipped|-"
+    assert "--fsl-metal" in result.stderr
+    assert stub.calls("curl") == []
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_step_flag_installs(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1", "ASSUME_YES": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "installed|1.0.20260423"
+    for path in FSL_METAL_ADDED + ("etc/swane-fsl-metal",):
+        assert (fsl / path).is_file(), path
+    assert list(sh.tmpdir.glob("swane-fsl-metal.*")) == [], "work dir removed"
+
+
+@pytest.mark.parametrize("answer, state", [("yes", "installed|1.0.20260423"), ("no", "skipped|-")])
+def test_fsl_metal_step_prompt(sh, stub, answer, state):
+    fsl = _ready_fsl(sh, stub)
+    result = _metal_step(sh, stub, fsl, tty=answer + "\n")
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == state
+    assert "https://github.com/neurolabusc/fsl-metal" in result.stderr
+    assert "non-commercial" in result.stderr
+    if answer == "no":
+        assert stub.calls("curl") == []
+
+
+def test_fsl_metal_step_no_tty_dies_with_hint(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    result = _metal_step(sh, stub, fsl)
+    assert result.returncode != 0
+    assert "--fsl-metal or --no-fsl-metal" in result.stderr
+
+
+def test_fsl_metal_step_rerun_existing(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    result = _metal_step(sh, stub, fsl)
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "existing|1.0.20260423"
+    assert len(stub.calls("curl")) == 1
+
+
+def test_fsl_metal_step_reinstalls_stale(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    manifest = fsl / "etc" / "swane-fsl-metal"
+    manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
+    result = _metal_step(sh, stub, fsl)
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "installed|1.0.20260423"
+    assert manifest.read_text().startswith("version=1.0.20260423\n")
+
+
+def test_fsl_metal_step_reinstalls_when_the_check_fails(sh, stub):
+    """An FSL update (or a deleted file) breaks the tools: reinstalled."""
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    (fsl / "bin" / "eddy_metal").unlink()
+    result = _metal_step(sh, stub, fsl)
+    assert _state(result) == "installed|1.0.20260423"
+    assert (fsl / "bin" / "eddy_metal").is_file()
+
+
+def test_fsl_metal_step_check_failure_rolls_back(sh, stub):
+    fsl = _ready_fsl(
+        sh,
+        stub,
+        bodies={"eddy_metal": "echo 'dyld: Library not loaded: @rpath/libx.so'; exit 134"},
+    )
+    before = _tree(fsl)
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "failed|1.0.20260423"
+    assert "could not be used with FSL 6.0.7.8" in lines[1]
+    assert "Library not loaded" in lines[1]
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_step_download_failure_warns(sh, stub):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    _stub_fsl_metal_pkg(sh, stub, digest="a" * 64)
+    before = _tree(fsl)
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "failed|1.0.20260423"
+    assert "checksum" in lines[1]
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_step_upstream_present(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    make_executable(fsl / "bin" / "eddy_metal", "echo upstream")
+    before = _tree(fsl)
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "existing-upstream|-"
+    assert stub.calls("curl") == []
+    assert _tree(fsl) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_fsl_metal_step_user_fsl_with_sudo(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    _stub_root_tools(stub, fsl)
+    (fsl / "bin").chmod(0o555)
+    try:
+        result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    finally:
+        (fsl / "bin").chmod(0o755)
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "installed|1.0.20260423"
+    assert [c for c in stub.calls("sudo") if c.startswith("sudo cp ")]
+
+
+def test_fsl_metal_step_remove(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    before = _tree(fsl)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    result = _metal_step(sh, stub, fsl, env={"REMOVE_FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "removed|1.0.20260423"
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_step_remove_nothing_installed(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    result = _metal_step(sh, stub, fsl, env={"REMOVE_FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "skipped|-"
+
+
+def test_fsl_metal_step_no_fsl_metal_keeps_existing(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    result = _metal_step(sh, stub, fsl, env={"NO_FSL_METAL": "1"})
+    assert _state(result) == "skipped|-"
+    assert (fsl / "bin" / "eddy_metal").is_file()
+
+
+@pytest.mark.parametrize(
+    "state, version, line",
+    [
+        ("installed", "1.0.20260423", "SWANe installer: FSL-Metal 1.0.20260423 installed"),
+        ("existing-upstream", "-", "SWANe installer: FSL-Metal - existing-upstream"),
+        ("", "", None),
+    ],
+)
+def test_print_summary_fsl_metal_line(sh, state, version, line):
+    result = sh.code(
+        'SWANE_ENV_PREFIX=/e; fsl_set_result installed ""; FSL_RESULT_DIR=/f; '
+        'fsl_metal_set_result "$S" "$V"; print_summary /c',
+        env={"S": state, "V": version},
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    fsl_index = [i for i, l in enumerate(lines) if l.startswith("SWANe installer: FSL ")]
+    assert len(fsl_index) == 1
+    if line is None:
+        assert not any("FSL-Metal" in l for l in lines)
+    else:
+        assert lines[fsl_index[0] + 1] == line
+
+
+def test_main_on_macos_arm64_installs_fsl_metal(sh, stub):
+    world = InstallWorld(sh, stub, system="Darwin", machine="arm64")
+    _stub_fsl_metal_pkg(sh, stub)
+    sw_vers = stub("sw_vers", "echo 15.1")
+    result = world.run(*E2E_ARGS, "--fsl-metal", env={"SWANE_SW_VERS": sw_vers})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert "SWANe installer: FSL-Metal 1.0.20260423 installed" in lines
+    assert len([l for l in lines if re.match(r"^SWANe installer: FSL .* installed$", l)]) == 1
+    assert (world.fsl_prefix / "bin" / "eddy_metal").is_file()
+    assert not any(l.startswith("WARNING: ") for l in lines)
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["bin/eddy_metal", "bin/bedpostx_metal", "share/fsl/bin/xfibres_gpu"],
+)
+def test_fsl_metal_check_missing_file(sh, missing):
+    fsl = _checkable_fsl(sh)
+    assert sh("fsl_metal_check", fsl).returncode == 0
+    (fsl / missing).unlink()
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 1
+    assert missing in result.stdout
+
+
+
+def test_fsl_metal_step_no_fsl_skips(sh, stub):
+    """--no-fsl: the installer does not configure FSL, nor add to it."""
+    fsl = _ready_fsl(sh, stub)
+    before = _tree(fsl)
+    result = _metal_step(sh, stub, fsl, env={"NO_FSL": "1", "FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "skipped|-"
+    assert stub.calls("curl") == []
+    assert _tree(fsl) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_fsl_metal_copy_sudo_refused_asks_once(sh, stub):
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    stub("stat", 'echo "0:0"')
+    stub("sudo", "exit 1")
+    (fsl / "bin").chmod(0o555)
+    try:
+        result = _copy(sh, fsl, stage)
+    finally:
+        (fsl / "bin").chmod(0o755)
+    assert result.returncode == 1
+    assert len(stub.calls("sudo")) == 1
+    assert "not granted" in result.stdout
+
+
+def test_fsl_metal_check_exit_255_is_fine(sh):
+    """A usage path ending in exit(-1) (status 255) is not a crash."""
+    fsl = _checkable_fsl(sh, bodies={"eddy_metal": "echo usage; exit 255"})
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 0, result.stdout
+
+
+def test_fsl_metal_step_rollback_failure_is_reported(sh, stub):
+    fsl = _ready_fsl(
+        sh, stub, bodies={"eddy_metal": "echo 'dyld: Library not loaded: @rpath/x'"}
+    )
+    real_rm = str(sh.tools / "rm")
+    stub(
+        "rm",
+        'case "$*" in *"/fsl/bin/"*) exit 1 ;; esac\nexec %s "$@"' % bash_quote(real_rm),
+    )
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "failed|1.0.20260423"
+    assert "they were removed" not in lines[1]
+    assert "could not remove" in lines[1]
+
+
+def test_fsl_metal_copy_writes_the_manifest_first(sh, stub):
+    """Interrupted mid-copy, the files written are already listed: a rerun
+    repairs or removes them instead of taking them for fsl-metal's own."""
+    fsl = _metal_fsl(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    stub("cp", 'exec %s "$@"' % bash_quote(str(sh.tools / "cp")))
+    assert _copy(sh, fsl, stage).returncode == 0
+    assert stub.calls("cp")[0].endswith(str(fsl / "etc" / "swane-fsl-metal"))

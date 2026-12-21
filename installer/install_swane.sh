@@ -28,6 +28,20 @@ MINIFORGE_RELEASES_URL="https://github.com/conda-forge/miniforge/releases"
 # .sha256 files.
 MINIFORGE_VERSION="26.7.2-0"
 
+# The fsl-metal package (Metal GPU ports of FSL tools for Apple Silicon, by
+# Chris Rorden: https://github.com/neurolabusc/fsl-metal) offered on macOS
+# arm64, pinned like Miniforge: the release tag that holds the asset, the
+# package version in its file name, its SHA-256 and the Apple team ID of its
+# Developer ID Installer signature. To bump it, update the version, the tag
+# and the hash together (from the release page) and rerun the installer CI.
+FSL_METAL_RELEASES_URL="https://github.com/neurolabusc/fsl-metal/releases"
+FSL_METAL_RELEASE_TAG="0.9.20260227"
+FSL_METAL_VERSION="1.0.20260423"
+FSL_METAL_SHA256="31f6d44e489e3e955af0274f340785fa2315eabfb17efd65c7c9ed6e4e05bb90"
+FSL_METAL_TEAM_ID="68BQDQS28R"
+# The oldest macOS the package supports (its Distribution file).
+FSL_METAL_MIN_MACOS="14.0"
+
 # The PATH the installer started with, before any conda activation: later
 # steps check it for a system "dot" and for ~/.local/bin.
 # shellcheck disable=SC2034 # read by the later steps and by the test suite
@@ -42,6 +56,10 @@ SUMMARY_WARNINGS=""
 ASSUME_YES="${ASSUME_YES:-0}"
 ACCEPT_FSL_LICENSE="${ACCEPT_FSL_LICENSE:-0}"
 NO_FSL="${NO_FSL:-0}"
+# --fsl-metal, --no-fsl-metal, --remove-fsl-metal (macOS arm64 only).
+FSL_METAL="${FSL_METAL:-0}"
+NO_FSL_METAL="${NO_FSL_METAL:-0}"
+REMOVE_FSL_METAL="${REMOVE_FSL_METAL:-0}"
 SWANE_SPEC="${SWANE_SPEC:-swane}"
 MINIFORGE_PREFIX="${MINIFORGE_PREFIX:-$HOME/miniforge3}"
 # 1 when --miniforge-prefix was given: Miniforge is chosen without asking.
@@ -521,7 +539,7 @@ download() {
 }
 
 # sha256_of FILE: print the SHA-256 of FILE (sha256sum on Linux, shasum on
-# macOS).
+# macOS); used for Miniforge and fsl-metal.
 sha256_of() {
     local file="$1" line
     if have_command sha256sum; then
@@ -529,7 +547,7 @@ sha256_of() {
     elif have_command shasum; then
         line="$(shasum -a 256 "$file")"
     else
-        die "Neither sha256sum nor shasum is available to verify the Miniforge download"
+        die "Neither sha256sum nor shasum is available to verify the download"
     fi
     printf '%s\n' "${line%% *}"
 }
@@ -1867,6 +1885,604 @@ fsl_step() {
 }
 
 # ---------------------------------------------------------------------------
+# FSL Metal tools (macOS Apple Silicon)
+# ---------------------------------------------------------------------------
+#
+# fsl-metal (FSL_METAL_RELEASES_URL) ships Metal GPU ports of FSL tools as a
+# signed .pkg whose own installer replaces FSL's eddy, bedpostx, topup...
+# This installer never runs that .pkg: it verifies it, expands it without
+# root and adds only new files to the FSL SWANe uses, under names no FSL
+# package uses, so FSL's classic tools stay the default:
+#   bin/eddy_metal, bin/xfibres_gpu, bin/probtrackx2_gpu (as shipped),
+#   bin/bedpostx_metal (its bedpostx script, whose Metal path runs
+#   $FSLDIR/bin/xfibres_gpu; its bedpostx_gpu is not added: on Apple Silicon
+#   it only execs $FSLDIR/bin/bedpostx, which here is FSL's classic one),
+# a command wrapper for each in share/fsl/bin, and the manifest
+# etc/swane-fsl-metal (version=..., then one file=<path relative to FSLDIR>
+# per file written), the only list rerun, rollback and removal act on.
+
+# The command that prints the macOS version (overridable for tests).
+SWANE_SW_VERS="${SWANE_SW_VERS-sw_vers}"
+# The executables added to $FSLDIR/bin, and the payload file each comes from
+# ("installed-name:payload-name", space-separated).
+FSL_METAL_FILES="eddy_metal:eddy_metal xfibres_gpu:xfibres_gpu probtrackx2_gpu:probtrackx2_gpu bedpostx_metal:bedpostx"
+# The manifest, relative to FSLDIR.
+FSL_METAL_MANIFEST="etc/swane-fsl-metal"
+
+# macos_version_ge MIN: return 0 if the macOS version ($SWANE_SW_VERS
+# -productVersion) is MIN or later; 1 if older or unreadable.
+macos_version_ge() {
+    local version
+    version="$("$SWANE_SW_VERS" -productVersion 2>/dev/null)" || return 1
+    case "$version" in
+        [0-9]*) ;;
+        *) return 1 ;;
+    esac
+    ! version_lt "$version" "$1"
+}
+
+# fsl_metal_platform_ok: return 0 on macOS arm64 at FSL_METAL_MIN_MACOS or
+# later, the only platform fsl-metal supports.
+fsl_metal_platform_ok() {
+    [ "$(uname -s)" = "Darwin" ] || return 1
+    case "$(uname -m)" in
+        arm64 | aarch64) ;;
+        *) return 1 ;;
+    esac
+    macos_version_ge "$FSL_METAL_MIN_MACOS"
+}
+
+# fsl_metal_manifest FSLDIR: print the manifest path of the FSL in FSLDIR.
+fsl_metal_manifest() {
+    printf '%s/%s\n' "$1" "$FSL_METAL_MANIFEST"
+}
+
+# fsl_metal_manifest_version FSLDIR: print the version recorded in the
+# manifest; return 1 if there is no manifest (or no version in it).
+fsl_metal_manifest_version() {
+    local manifest version
+    manifest="$(fsl_metal_manifest "$1")"
+    [ -f "$manifest" ] || return 1
+    version="$(sed -n 's/^version=//p' "$manifest" | head -n 1)"
+    [ -n "$version" ] || return 1
+    printf '%s\n' "$version"
+}
+
+# fsl_metal_manifest_files FSLDIR: print the file= paths of the manifest,
+# one per line, keeping only bin/NAME and share/fsl/bin/NAME for the NAMEs
+# of FSL_METAL_FILES: removal must never reach a file this installer does
+# not write (outside FSLDIR, or FSL's own), whatever the manifest holds.
+# Prints nothing without a manifest.
+fsl_metal_manifest_files() {
+    local manifest line path entry name
+    manifest="$(fsl_metal_manifest "$1")"
+    [ -f "$manifest" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            file=*) path="${line#file=}" ;;
+            *) continue ;;
+        esac
+        for entry in $FSL_METAL_FILES; do
+            name="${entry%%:*}"
+            if [ "$path" = "bin/$name" ] || [ "$path" = "share/fsl/bin/$name" ]; then
+                printf '%s\n' "$path"
+                break
+            fi
+        done
+    done <"$manifest"
+}
+
+# fsl_metal_in_manifest FSLDIR PATH: return 0 if PATH (relative to FSLDIR)
+# is listed in the manifest.
+fsl_metal_in_manifest() {
+    local files
+    # Not "| grep -q": grep stops reading at the first match, and under
+    # pipefail the writer's SIGPIPE would turn a match into a failure.
+    files="$(fsl_metal_manifest_files "$1")"
+    printf '%s\n' "$files" | grep -xF -- "$2" >/dev/null
+}
+
+# fsl_metal_upstream_present FSLDIR: return 0 if fsl-metal's own package was
+# installed into FSLDIR: its Metal binaries without our manifest listing
+# them, or FSL's bedpostx replaced by its Metal version.
+fsl_metal_upstream_present() {
+    local name
+    for name in eddy_metal xfibres_gpu; do
+        if [ -e "$1/bin/$name" ] && ! fsl_metal_in_manifest "$1" "bin/$name"; then
+            return 0
+        fi
+    done
+    [ -f "$1/bin/bedpostx" ] && grep -qF 'Metal GPU Fast Path' "$1/bin/bedpostx"
+}
+
+# fsl_metal_needs_privileges FSLDIR: return 0 if writing the tools into
+# FSLDIR needs root: we are not root and one of bin, share/fsl/bin and etc
+# is not writable by us.
+fsl_metal_needs_privileges() {
+    local dir
+    is_root && return 1
+    for dir in bin share/fsl/bin etc; do
+        if [ ! -w "$1/$dir" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+# fsl_metal_fetch WORKDIR: download the pinned fsl-metal package into
+# WORKDIR, check its SHA-256 (FSL_METAL_SHA256) and its Developer ID
+# Installer signature (team FSL_METAL_TEAM_ID, through pkgutil, which also
+# checks the chain up to Apple), expand it without root and print the
+# directory holding its payload. On failure write the reason to
+# WORKDIR/error and return 1. Meant for $(...): it never prompts or dies,
+# and a warning logged inside $(...) would be lost from the summary, so the
+# caller logs WORKDIR/error.
+fsl_metal_fetch() {
+    local work="$1" url pkg expected actual signature payload="" dir entry name
+    url="$FSL_METAL_RELEASES_URL/download/$FSL_METAL_RELEASE_TAG/fsl_metal_$FSL_METAL_VERSION.pkg"
+    pkg="$work/fsl_metal.pkg"
+    log_info "Downloading $url"
+    if ! download "$url" "$pkg" >&2; then
+        printf 'could not download %s\n' "$url" >"$work/error"
+        return 1
+    fi
+    expected="$FSL_METAL_SHA256"
+    actual="$(sha256_of "$pkg" | tr 'A-F' 'a-f')" || actual=""
+    if [ "$expected" != "$actual" ]; then
+        printf "checksum mismatch for %s (expected '%s', got '%s')\n" "$url" "$expected" "$actual" >"$work/error"
+        return 1
+    fi
+    if ! signature="$(pkgutil --check-signature "$pkg" 2>&1)" ||
+        ! printf '%s\n' "$signature" | grep -F 'signed by a developer certificate issued by Apple' >/dev/null ||
+        ! printf '%s\n' "$signature" | grep -E "Developer ID Installer: .*\\($FSL_METAL_TEAM_ID\\)" >/dev/null; then
+        printf 'the package signature is not the Developer ID Installer of team %s\n' "$FSL_METAL_TEAM_ID" >"$work/error"
+        return 1
+    fi
+    if ! pkgutil --expand-full "$pkg" "$work/expanded" >&2; then
+        printf 'could not expand %s\n' "$pkg" >"$work/error"
+        return 1
+    fi
+    for dir in "$work"/expanded/*.pkg/Payload; do
+        if [ -d "$dir" ]; then
+            if [ -n "$payload" ]; then
+                printf 'the package holds more than one payload\n' >"$work/error"
+                return 1
+            fi
+            payload="$dir"
+        fi
+    done
+    if [ -z "$payload" ]; then
+        printf 'the package holds no payload\n' >"$work/error"
+        return 1
+    fi
+    for entry in $FSL_METAL_FILES; do
+        name="${entry#*:}"
+        if [ ! -f "$payload/$name" ]; then
+            printf 'the package payload has no %s\n' "$name" >"$work/error"
+            return 1
+        fi
+    done
+    printf '%s\n' "$payload"
+}
+
+# fsl_metal_stage PAYLOAD STAGE FSLDIR: lay out in STAGE (a new directory)
+# exactly the files to add to FSLDIR, at their paths relative to FSLDIR:
+# the executables of FSL_METAL_FILES from PAYLOAD (an expanded package) in
+# bin, a command wrapper for each in share/fsl/bin (it execs
+# $FSLDIR/bin/NAME, like the wrappers FSL makes for its binaries) and the
+# manifest listing them.
+fsl_metal_stage() {
+    local payload="$1" stage="$2" fsldir="$3" entry name source manifest
+    mkdir -p "$stage/bin" "$stage/share/fsl/bin" "$stage/etc" || return 1
+    manifest="$stage/$FSL_METAL_MANIFEST"
+    printf 'version=%s\n' "$FSL_METAL_VERSION" >"$manifest" || return 1
+    for entry in $FSL_METAL_FILES; do
+        name="${entry%%:*}"
+        source="${entry#*:}"
+        cp "$payload/$source" "$stage/bin/$name" || return 1
+        chmod 0755 "$stage/bin/$name" || return 1
+        printf 'file=bin/%s\n' "$name" >>"$manifest"
+    done
+    for entry in $FSL_METAL_FILES; do
+        name="${entry%%:*}"
+        printf '#!/usr/bin/env bash\nexec %s "$@"\n' "$(shell_quote "$fsldir/bin/$name")" \
+            >"$stage/share/fsl/bin/$name" || return 1
+        chmod 0755 "$stage/share/fsl/bin/$name" || return 1
+        printf 'file=share/fsl/bin/%s\n' "$name" >>"$manifest"
+    done
+    chmod 0644 "$manifest"
+}
+
+# fsl_metal_as PRIVILEGED CMD ARGS...: run CMD through run_privileged when
+# PRIVILEGED is 1, directly otherwise.
+fsl_metal_as() {
+    local privileged="$1"
+    shift
+    if [ "$privileged" = "1" ]; then
+        run_privileged "$@"
+    else
+        "$@"
+    fi
+}
+
+# fsl_metal_privileged FSLDIR: print 1 if writing into FSLDIR needs
+# administrator rights, else 0; return 1 (printing the reason) when they
+# are needed but cannot be had (no sudo).
+fsl_metal_privileged() {
+    if ! fsl_metal_needs_privileges "$1"; then
+        printf '0\n'
+        return 0
+    fi
+    if ! can_run_privileged; then
+        printf 'administrator rights are needed to write into %s, but sudo is not available\n' "$1"
+        return 1
+    fi
+    log_info "Administrator rights (sudo) are needed to write into $1"
+    # Asked once, before any write: a refused password stops here instead
+    # of failing (and asking again) on every command.
+    if ! run_privileged true </dev/null >&2; then
+        printf 'administrator rights to write into %s were not granted\n' "$1"
+        return 1
+    fi
+    printf '1\n'
+}
+
+# fsl_metal_unwrite PRIVILEGED FSLDIR PATHS: best-effort removal of PATHS
+# (newline-separated, relative to FSLDIR) after a failed copy.
+fsl_metal_unwrite() {
+    local privileged="$1" fsldir="$2" path
+    while IFS= read -r path; do
+        if [ -n "$path" ]; then
+            fsl_metal_as "$privileged" rm -f "$fsldir/$path" >/dev/null 2>&1 || true
+        fi
+    done <<UNWRITE
+$3
+UNWRITE
+}
+
+# fsl_metal_copy STAGE FSLDIR: copy the files fsl_metal_stage laid out in
+# STAGE into FSLDIR, the manifest last, through sudo when FSLDIR is not
+# writable by the user (the new files then get the owner of $FSLDIR/bin).
+# Never overwrites a file the manifest of FSLDIR does not list. On failure
+# print the reason, remove what it wrote and return 1.
+fsl_metal_copy() {
+    local stage="$1" fsldir="$2" privileged owner="" path paths written="" mode
+    # The manifest first: if the copy is interrupted, the files already
+    # written are listed, so a rerun repairs or removes them.
+    paths="$FSL_METAL_MANIFEST
+$(fsl_metal_manifest_files "$stage")"
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        [ "$path" != "$FSL_METAL_MANIFEST" ] || continue
+        if { [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; } &&
+            ! fsl_metal_in_manifest "$fsldir" "$path"; then
+            printf '%s already exists in %s and was not added by this installer\n' "$path" "$fsldir"
+            return 1
+        fi
+    done <<PATHS
+$paths
+PATHS
+    if ! privileged="$(fsl_metal_privileged "$fsldir")"; then
+        printf '%s\n' "$privileged"
+        return 1
+    fi
+    if [ "$privileged" = "1" ]; then
+        owner="$(stat -f '%u:%g' "$fsldir/bin")" || owner=""
+    fi
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        mode=0755
+        if [ "$path" = "$FSL_METAL_MANIFEST" ]; then
+            mode=0644
+        fi
+        if fsl_metal_as "$privileged" mkdir -p "$(dirname "$fsldir/$path")" &&
+            fsl_metal_as "$privileged" cp "$stage/$path" "$fsldir/$path" &&
+            fsl_metal_as "$privileged" chmod "$mode" "$fsldir/$path" &&
+            { [ -z "$owner" ] || fsl_metal_as "$privileged" chown "$owner" "$fsldir/$path"; }; then
+            written="$written
+$path"
+            if have_command xattr; then
+                fsl_metal_as "$privileged" xattr -d com.apple.quarantine "$fsldir/$path" >/dev/null 2>&1 || true
+            fi
+        else
+            printf 'could not write %s/%s\n' "$fsldir" "$path"
+            if [ -e "$fsldir/$path" ]; then
+                written="$written
+$path"
+            fi
+            fsl_metal_unwrite "$privileged" "$fsldir" "$written"
+            return 1
+        fi
+    done <<PATHS
+$paths
+PATHS
+}
+
+# fsl_metal_remove FSLDIR: delete the files the manifest of FSLDIR lists
+# (fsl_metal_manifest_files: never a path outside FSLDIR), then the
+# manifest, through sudo when FSLDIR is not writable by the user. Nothing
+# to do without a manifest. On failure print the reason and return 1.
+fsl_metal_remove() {
+    local fsldir="$1" manifest privileged path failed=0
+    manifest="$(fsl_metal_manifest "$fsldir")"
+    [ -f "$manifest" ] || return 0
+    if ! privileged="$(fsl_metal_privileged "$fsldir")"; then
+        printf '%s\n' "$privileged"
+        return 1
+    fi
+    while IFS= read -r path; do
+        [ -n "$path" ] || continue
+        if [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; then
+            fsl_metal_as "$privileged" rm -f "$fsldir/$path" || failed=1
+        fi
+    done <<FILES
+$(fsl_metal_manifest_files "$fsldir")
+FILES
+    if [ "$failed" = "1" ]; then
+        printf 'could not remove every FSL Metal file listed in %s\n' "$manifest"
+        return 1
+    fi
+    if ! fsl_metal_as "$privileged" rm -f "$manifest"; then
+        printf 'could not remove %s\n' "$manifest"
+        return 1
+    fi
+}
+
+# run_with_timeout SECONDS CMD ARGS...: run CMD (stdin from /dev/null, its
+# stderr merged into stdout) and kill it after SECONDS; return its exit
+# status, or 124 when it was killed for taking too long. macOS has no
+# "timeout" command.
+run_with_timeout() {
+    local seconds="$1" pid watcher status=0 out
+    shift
+    # Output through a file, not the caller's pipe: a child CMD started and
+    # that outlives the kill must not keep the caller's $(...) waiting.
+    out="$(mktemp "${TMPDIR:-/tmp}/swane-run.XXXXXX")" || return 1
+    "$@" </dev/null >"$out" 2>&1 &
+    pid=$!
+    # The watcher's own output goes nowhere: a leftover "sleep" holding the
+    # caller's $(...) pipe open would make it wait for the whole delay.
+    (sleep "$seconds" && kill -9 "$pid") >/dev/null 2>&1 &
+    watcher=$!
+    wait "$pid" || status=$?
+    cat "$out"
+    rm -f "$out"
+    if kill -0 "$watcher" 2>/dev/null; then
+        kill "$watcher" 2>/dev/null || true
+        wait "$watcher" 2>/dev/null || true
+        return "$status"
+    fi
+    wait "$watcher" 2>/dev/null || true
+    return 124
+}
+
+# fsl_metal_check FSLDIR: return 0 if the FSL Metal tools in FSLDIR can run
+# with that FSL: every file of FSL_METAL_FILES and its wrapper is there and
+# executable, each Metal binary, run with no arguments and FSLDIR set,
+# exits on its own (within FSL_METAL_CHECK_TIMEOUT seconds, default 30)
+# without a dynamic loader error or a signal (a usage message and any other
+# exit status are fine: no GPU work is started); and every $FSLDIR/bin tool
+# bedpostx_metal names exists. Otherwise print one line saying what failed
+# and return 1.
+fsl_metal_check() {
+    local fsldir="$1" timeout="${FSL_METAL_CHECK_TIMEOUT:-30}" name output status entry tool path
+    for entry in $FSL_METAL_FILES; do
+        name="${entry%%:*}"
+        for path in "bin/$name" "share/fsl/bin/$name"; do
+            if [ ! -f "$fsldir/$path" ] || [ ! -x "$fsldir/$path" ]; then
+                printf '%s: missing from %s\n' "$path" "$fsldir"
+                return 1
+            fi
+        done
+    done
+    for name in eddy_metal xfibres_gpu probtrackx2_gpu; do
+        status=0
+        output="$(FSLDIR="$fsldir" run_with_timeout "$timeout" "$fsldir/bin/$name")" || status=$?
+        case "$output" in
+            *"Library not loaded"* | *"image not found"* | *"Symbol not found"*)
+                printf '%s: %s\n' "$name" "$(printf '%s\n' "$output" |
+                    grep -E 'Library not loaded|image not found|Symbol not found' | head -n 1)"
+                return 1
+                ;;
+        esac
+        if [ "$status" = "124" ]; then
+            printf '%s: timed out after %s seconds\n' "$name" "$timeout"
+            return 1
+        fi
+        # 128 + a signal number (1-31): it crashed. Other statuses, 255
+        # (exit(-1)) included, are a program's own choice.
+        if [ "$status" -gt 128 ] && [ "$status" -lt 160 ]; then
+            printf '%s: killed by signal %s\n' "$name" "$((status - 128))"
+            return 1
+        fi
+    done
+    # ${FSLDIR}/bin/NAME and $FSLDIR/bin/NAME.
+    while IFS= read -r entry; do
+        [ -n "$entry" ] || continue
+        tool="${entry##*/}"
+        if [ ! -x "$fsldir/bin/$tool" ]; then
+            # shellcheck disable=SC2016 # a literal $FSLDIR in the message
+            printf 'bedpostx_metal: it runs $FSLDIR/bin/%s, which is not in %s/bin\n' "$tool" "$fsldir"
+            return 1
+        fi
+    done <<TOOLS
+$(grep -oE '\$\{?FSLDIR\}?/bin/[A-Za-z0-9_.+-]+' "$fsldir/bin/bedpostx_metal" | sort -u)
+TOOLS
+}
+
+# Set by fsl_metal_step for the summary: FSL_METAL_RESULT_STATE is
+# installed, existing, existing-upstream, removed, skipped or failed (empty:
+# not a platform fsl-metal supports, no summary line); FSL_METAL_RESULT_VERSION
+# the fsl-metal version, "-" when none applies.
+# shellcheck disable=SC2034 # read by print_summary and by the test suite
+FSL_METAL_RESULT_STATE=""
+# shellcheck disable=SC2034 # read by print_summary and by the test suite
+FSL_METAL_RESULT_VERSION=""
+
+fsl_metal_set_result() {
+    FSL_METAL_RESULT_STATE="$1"
+    FSL_METAL_RESULT_VERSION="$2"
+}
+
+# fsl_metal_install FSLDIR: download, verify and add the FSL Metal tools to
+# FSLDIR, then check them; on any failure nothing of them is left in FSLDIR,
+# FSL_METAL_FAILURE says why and the status is 1 (2 when the check failed:
+# the tools do not run with that FSL; 3 when, after that, they could not all
+# be removed). Call it directly, not inside $(...).
+FSL_METAL_FAILURE=""
+fsl_metal_install() {
+    local fsldir="$1" work payload reason
+    FSL_METAL_FAILURE=""
+    if ! work="$(mktemp -d "${TMPDIR:-/tmp}/swane-fsl-metal.XXXXXX")"; then
+        FSL_METAL_FAILURE="could not create a temporary directory"
+        return 1
+    fi
+    if ! payload="$(fsl_metal_fetch "$work")"; then
+        FSL_METAL_FAILURE="$(cat "$work/error" 2>/dev/null || printf 'the download failed')"
+        rm -rf "$work"
+        return 1
+    fi
+    if ! fsl_metal_stage "$payload" "$work/stage" "$fsldir"; then
+        FSL_METAL_FAILURE="could not prepare the files to install"
+        rm -rf "$work"
+        return 1
+    fi
+    log_info "Adding the FSL Metal tools $FSL_METAL_VERSION to $fsldir"
+    if ! reason="$(fsl_metal_copy "$work/stage" "$fsldir")"; then
+        FSL_METAL_FAILURE="$reason"
+        rm -rf "$work"
+        return 1
+    fi
+    rm -rf "$work"
+    if ! reason="$(fsl_metal_check "$fsldir")"; then
+        FSL_METAL_FAILURE="$reason"
+        if ! reason="$(fsl_metal_remove "$fsldir")"; then
+            FSL_METAL_FAILURE="$FSL_METAL_FAILURE; $reason"
+            return 3
+        fi
+        return 2
+    fi
+}
+
+# fsl_metal_offer FSLDIR: return 0 if the user wants the FSL Metal tools in
+# FSLDIR: --fsl-metal says yes; --yes alone says no (they are experimental
+# third-party tools: never installed without being asked for); otherwise
+# the question, with no default (read_yes_no). Call it directly.
+fsl_metal_offer() {
+    local fsldir="$1"
+    if [ "$FSL_METAL" = "1" ]; then
+        log_info "Installing the FSL Metal tools (--fsl-metal)"
+        return 0
+    fi
+    if [ "$ASSUME_YES" = "1" ]; then
+        log_info "--yes does not install the FSL Metal tools: rerun with --fsl-metal to add them"
+        return 1
+    fi
+    log_info "This Mac can use the FSL Metal GPU tools of fsl-metal (https://github.com/neurolabusc/fsl-metal):"
+    log_info "experimental third-party ports of FSL's eddy, xfibres and probtrackx2 to Apple's Metal, under the FSL licence (non-commercial use only)."
+    log_info "They are added next to the FSL in $fsldir as eddy_metal, xfibres_gpu, probtrackx2_gpu and bedpostx_metal; FSL's classic tools stay the default and SWANe keeps using them."
+    if fsl_metal_needs_privileges "$fsldir"; then
+        log_info "$fsldir is not writable by you: administrator rights (sudo) will be asked."
+    fi
+    read_yes_no "Install the FSL Metal GPU tools alongside the FSL in $fsldir? [yes/no] " \
+        "No terminal available to answer the FSL Metal question: rerun with --fsl-metal or --no-fsl-metal" \
+        "No answer to the FSL Metal question (end of input): rerun the installer and type yes or no, or rerun with --fsl-metal or --no-fsl-metal"
+}
+
+# fsl_metal_step: the FSL Metal step, after fsl_step, on macOS arm64 at
+# FSL_METAL_MIN_MACOS or later only, for the FSL SWANe uses
+# (FSL_RESULT_DIR: swane-fsl or the user's own):
+#   --remove-fsl-metal: remove what the manifest lists;
+#   --no-fsl-metal: nothing (an installed copy stays);
+#   installed at the pinned version and working: nothing asked;
+#   installed but stale or broken (e.g. after an FSL update): reinstalled
+#   without asking;
+#   fsl-metal's own package installed in that FSL: left as it is;
+#   otherwise offered (fsl_metal_offer) and installed.
+# Sets FSL_METAL_RESULT_*; call it directly, not inside $(...).
+fsl_metal_step() {
+    local fsldir="$FSL_RESULT_DIR" reason status
+    fsl_metal_set_result "" ""
+    if ! fsl_metal_platform_ok; then
+        if [ "$(uname -s)" = "Darwin" ]; then
+            case "$(uname -m)" in
+                arm64 | aarch64)
+                    log_info "The FSL Metal tools need macOS $FSL_METAL_MIN_MACOS or later: not offered"
+                    ;;
+            esac
+        fi
+        return 0
+    fi
+    if [ "$NO_FSL" = "1" ]; then
+        log_info "FSL not configured (--no-fsl): the FSL Metal tools are not offered"
+        fsl_metal_set_result skipped -
+        return 0
+    fi
+    if [ -z "$fsldir" ]; then
+        log_info "No FSL for SWANe: the FSL Metal tools are not offered"
+        fsl_metal_set_result skipped -
+        return 0
+    fi
+    if [ "$REMOVE_FSL_METAL" = "1" ]; then
+        if ! fsl_metal_manifest_version "$fsldir" >/dev/null; then
+            log_info "No FSL Metal tools of this installer in $fsldir: nothing to remove"
+            fsl_metal_set_result skipped -
+        elif reason="$(fsl_metal_remove "$fsldir")"; then
+            log_info "Removed the FSL Metal tools from $fsldir"
+            fsl_metal_set_result removed "$FSL_METAL_VERSION"
+        else
+            log_warn "The FSL Metal tools could not be removed from $fsldir: $reason"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+        fi
+        return 0
+    fi
+    if [ "$NO_FSL_METAL" = "1" ]; then
+        fsl_metal_set_result skipped -
+        return 0
+    fi
+    if fsl_metal_manifest_version "$fsldir" >/dev/null; then
+        if [ "$(fsl_metal_manifest_version "$fsldir")" = "$FSL_METAL_VERSION" ] &&
+            fsl_metal_check "$fsldir" >/dev/null; then
+            log_info "FSL Metal tools $FSL_METAL_VERSION already installed in $fsldir"
+            fsl_metal_set_result existing "$FSL_METAL_VERSION"
+            return 0
+        fi
+        log_info "Reinstalling the FSL Metal tools in $fsldir (another version, or they no longer run with this FSL)"
+        if ! reason="$(fsl_metal_remove "$fsldir")"; then
+            log_warn "The old FSL Metal tools could not be removed from $fsldir: $reason"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+            return 0
+        fi
+    elif fsl_metal_upstream_present "$fsldir"; then
+        log_info "fsl-metal's own package is already installed in $fsldir: left as it is"
+        fsl_metal_set_result existing-upstream -
+        return 0
+    elif ! fsl_metal_offer "$fsldir"; then
+        fsl_metal_set_result skipped -
+        return 0
+    fi
+    status=0
+    fsl_metal_install "$fsldir" || status=$?
+    case "$status" in
+        0)
+            fsl_metal_set_result installed "$FSL_METAL_VERSION"
+            ;;
+        2)
+            log_warn "The FSL Metal tools $FSL_METAL_VERSION could not be used with FSL ${FSL_RESULT_VERSION:-(unknown version)} in $fsldir ($FSL_METAL_FAILURE): they were removed; SWANe is not affected"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+            ;;
+        3)
+            log_warn "The FSL Metal tools $FSL_METAL_VERSION could not be used with FSL ${FSL_RESULT_VERSION:-(unknown version)} in $fsldir, and not all of them could be removed ($FSL_METAL_FAILURE): rerun with --remove-fsl-metal; SWANe is not affected"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+            ;;
+        *)
+            log_warn "The FSL Metal tools were not installed: $FSL_METAL_FAILURE"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+            ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
 # Launcher and PATH
 # ---------------------------------------------------------------------------
 
@@ -2093,6 +2709,16 @@ Options:
                            Miniforge) and environments directory are used.
   --accept-fsl-license     Accept the FSL licence without prompting.
   --no-fsl                 Do not install or configure FSL.
+  --fsl-metal              macOS Apple Silicon: install the FSL Metal GPU tools
+                           of fsl-metal (eddy_metal, xfibres_gpu,
+                           probtrackx2_gpu, bedpostx_metal) next to the FSL
+                           SWANe uses, without asking (--yes alone never
+                           installs them). They are added under their own
+                           names: FSL's classic tools stay the default.
+  --no-fsl-metal           Do not offer the FSL Metal tools (an installed copy
+                           is kept).
+  --remove-fsl-metal       Remove the FSL Metal tools this installer added to
+                           the FSL SWANe uses.
   --swane-spec SPEC        What to install as SWANe, passed verbatim to
                            "pip install -U" (default: swane, the latest
                            release on PyPI). SWANe $SWANE_MIN_VERSION or newer is
@@ -2177,6 +2803,9 @@ parse_args() {
             --yes) ASSUME_YES=1 ;;
             --accept-fsl-license) ACCEPT_FSL_LICENSE=1 ;;
             --no-fsl) NO_FSL=1 ;;
+            --fsl-metal) FSL_METAL=1 ;;
+            --no-fsl-metal) NO_FSL_METAL=1 ;;
+            --remove-fsl-metal) REMOVE_FSL_METAL=1 ;;
             --swane-spec)
                 if [ "$#" -lt 2 ] || [ -z "$2" ]; then
                     usage_error "--swane-spec needs a value"
@@ -2218,6 +2847,9 @@ parse_args() {
     if [ -n "$CONDA_ROOT_OPTION" ] && [ "$MINIFORGE_PREFIX_SET" = "1" ]; then
         usage_error "--conda-root and --miniforge-prefix cannot be used together"
     fi
+    if [ "$((FSL_METAL + NO_FSL_METAL + REMOVE_FSL_METAL))" -gt 1 ]; then
+        usage_error "--fsl-metal, --no-fsl-metal and --remove-fsl-metal cannot be used together"
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -2236,6 +2868,9 @@ print_summary() {
     else
         printf 'SWANe installer: FSL %s (%s) %s\n' "$FSL_RESULT_DIR" \
             "${FSL_RESULT_VERSION:-unknown version}" "$FSL_RESULT_STATE"
+    fi
+    if [ -n "$FSL_METAL_RESULT_STATE" ]; then
+        printf 'SWANe installer: FSL-Metal %s %s\n' "${FSL_METAL_RESULT_VERSION:--}" "$FSL_METAL_RESULT_STATE"
     fi
     if [ -n "$SUMMARY_WARNINGS" ]; then
         while IFS= read -r warning; do
@@ -2272,6 +2907,7 @@ install_flow() {
     linux_system_step
     ensure_swane_env "$root" "$SWANE_SPEC"
     fsl_step "$root" "$SWANE_ENV_PREFIX"
+    fsl_metal_step
     write_launcher "$root" "$SWANE_ENV_PREFIX"
     ensure_local_bin_on_path
     printf '\n' >&2
@@ -2282,6 +2918,9 @@ main() {
     ASSUME_YES=0
     ACCEPT_FSL_LICENSE=0
     NO_FSL=0
+    FSL_METAL=0
+    NO_FSL_METAL=0
+    REMOVE_FSL_METAL=0
     SWANE_SPEC="swane"
     MINIFORGE_PREFIX="$HOME/miniforge3"
     MINIFORGE_PREFIX_SET=0
