@@ -148,9 +148,11 @@ echo "$checked FSL wrappers checked in $wrappers"
 
 # The FSL Metal tools (macOS arm64 legs): EXPECT_FSL_METAL is the state the
 # summary must report (installed or existing). They must be on PATH through
-# their own wrappers, recorded in the manifest at the installer's pinned
-# version, pass the installer's own fsl_metal_check, and leave FSL's
-# classic bedpostx as it was (not fsl-metal's Metal one).
+# wrappers (theirs, or FSL's own for a name FSL has too), recorded in the
+# manifest at the installer's pinned version, pass the installer's own
+# fsl_metal_check (its SHA-256 check included), keep each FSL file they
+# replaced as bin/NAME_orig, and leave FSL's classic bedpostx as it was (not
+# fsl-metal's Metal one).
 if [ -n "${EXPECT_FSL_METAL:-}" ]; then
     # shellcheck disable=SC2016 # expanded by the inner bash
     metal_version="$(bash -c '. installer/install_swane.sh && printf "%s" "$FSL_METAL_VERSION"')" ||
@@ -167,6 +169,14 @@ if [ -n "${EXPECT_FSL_METAL:-}" ]; then
         [ "$resolved" = "$wrappers/$tool" ] || fail "$tool resolves to $resolved, not $wrappers/$tool"
         grep -qxF "file=bin/$tool" "$manifest" || fail "bin/$tool is not in $manifest"
     done
+    while IFS= read -r replaced; do
+        [ -n "$replaced" ] || continue
+        [ -x "$FSLDIR/${replaced}_orig" ] ||
+            fail "$FSLDIR/$replaced was replaced but FSL's file is not in $FSLDIR/${replaced}_orig"
+        echo "FSL's $replaced kept as ${replaced}_orig"
+    done <<REPLACED
+$(sed -n 's/^replaced=//p' "$manifest")
+REPLACED
     if grep -qF 'Metal GPU Fast Path' "$FSLDIR/bin/bedpostx"; then
         fail "$FSLDIR/bin/bedpostx is fsl-metal's: FSL's classic bedpostx must stay the default"
     fi

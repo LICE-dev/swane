@@ -4,6 +4,7 @@ Every call runs in the isolated harness of ``harness.py``: no real conda,
 network tool or terminal is ever reached.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -5078,6 +5079,22 @@ def test_usage_mentions_fsl_metal_options(sh):
         assert option in result.stdout
 
 
+# "shasum -a 256 FILE" computing the real digest: the FSL Metal manifest
+# records the SHA-256 of each file it writes and later compares it.
+REAL_SHASUM = (
+    "exec %s -c 'import hashlib, sys; p = sys.argv[1]; "
+    'print(hashlib.sha256(open(p, "rb").read()).hexdigest() + "  " + p)\' "$3"'
+    % bash_quote(sys.executable)
+)
+
+
+@pytest.fixture(autouse=True)
+def _real_shasum_for_fsl_metal(request):
+    """The FSL Metal tests hash files with a real ``shasum`` (macOS's tool)."""
+    if "fsl_metal" in request.node.name:
+        request.getfixturevalue("stub")("shasum", REAL_SHASUM)
+
+
 def _stub_macos(stub, machine="arm64", version="15.1"):
     """Stub ``uname`` (Darwin, ``machine``) and a ``sw_vers`` printing ``version``."""
     stub.platform("Darwin", machine)
@@ -5124,6 +5141,14 @@ def test_fsl_metal_upstream_present(sh):
     assert result.returncode == 0
     assert result.stdout == "%s\n" % (fsl / "bin" / "eddy_metal")
     _manifest(fsl, "bin/eddy_metal")
+    assert sh("fsl_metal_upstream_present", fsl).returncode == 1
+
+
+def test_fsl_metal_upstream_present_not_for_fsl_own_gpu_tools(sh):
+    """FSL has its own xfibres_gpu (and may have probtrackx2_gpu)."""
+    fsl = _make_fsl(sh.tmp / "fsl", "6.0.7.8")
+    make_executable(fsl / "bin" / "xfibres_gpu", "exit 0")
+    make_executable(fsl / "bin" / "probtrackx2_gpu", "exit 0")
     assert sh("fsl_metal_upstream_present", fsl).returncode == 1
 
 
@@ -5229,7 +5254,8 @@ def _stub_fsl_metal_pkg(
     """Stub the download and the macOS tools that verify and expand the pkg.
 
     ``curl -o OUT URL`` writes a dummy package (or exits ``curl_status``);
-    ``shasum -a 256 F`` prints ``digest``; ``pkgutil --check-signature``
+    ``shasum -a 256 F`` prints ``digest`` for the package (the real digest
+    of any other file); ``pkgutil --check-signature``
     prints ``signature`` and exits ``signature_status``; ``pkgutil
     --expand-full PKG DEST`` creates ``DEST/fsl_metal_component.pkg/Payload``
     holding ``payload`` (executable scripts: ``payload_bodies[name]`` or
@@ -5251,7 +5277,13 @@ def _stub_fsl_metal_pkg(
         "[ %d = 0 ] || exit %d\n"
         'printf "pkg" > "$out"' % (curl_status, curl_status),
     )
-    stub("shasum", 'printf "%%s  %%s\\n" %s "$3"' % bash_quote(digest))
+    stub(
+        "shasum",
+        'case "$3" in\n'
+        '    *.pkg) printf "%%s  %%s\\n" %s "$3" ;;\n'
+        "    *) %s ;;\n"
+        "esac" % (bash_quote(digest), REAL_SHASUM),
+    )
     stub(
         "pkgutil",
         'case "$1" in\n'
@@ -5409,8 +5441,161 @@ def test_fsl_metal_stage_tree(sh):
         "#!/usr/bin/env bash\nexec '%s/bin/bedpostx_metal' \"$@\"\n" % fsl
     )
     assert (stage / "etc" / "swane-fsl-metal").read_text() == (
-        "version=1.0.20260423\n" + "".join("file=%s\n" % p for p in FSL_METAL_ADDED)
+        "version=1.0.20260423\n"
+        + "".join("file=%s\n" % p for p in FSL_METAL_ADDED)
+        + "".join(
+            "sha256=bin/%s %s\n" % (n, _sha(stage / "bin" / n)) for n in FSL_METAL_NAMES
+        )
     )
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _fsl_with_own_xfibres(path):
+    """A fake FSL that, like FSL's conda packages, has its own xfibres_gpu
+    (and its command wrapper), hard-linked to a package cache as conda does."""
+    fsl = _metal_fsl(path)
+    cache = path.parent / "pkgs" / "xfibres_gpu"
+    make_executable(cache, "echo classic xfibres_gpu")
+    os.link(cache, fsl / "bin" / "xfibres_gpu")
+    make_executable(
+        fsl / "share" / "fsl" / "bin" / "xfibres_gpu",
+        'exec "%s/bin/xfibres_gpu" "$@"' % fsl,
+    )
+    return fsl, cache
+
+
+def test_fsl_metal_stage_replaces_fsl_xfibres_gpu(sh):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    stage = _stage(sh, fsl)
+    manifest = (stage / "etc" / "swane-fsl-metal").read_text().splitlines()
+    assert "replaced=bin/xfibres_gpu" in manifest
+    assert "file=bin/xfibres_gpu" in manifest
+    # FSL's own wrapper already runs $FSLDIR/bin/xfibres_gpu: not ours to write.
+    assert "file=share/fsl/bin/xfibres_gpu" not in manifest
+    assert not (stage / "share" / "fsl" / "bin" / "xfibres_gpu").exists()
+    assert not any(l.startswith("replaced=") and l != "replaced=bin/xfibres_gpu" for l in manifest)
+
+
+def test_fsl_metal_copy_renames_fsl_xfibres_gpu(sh):
+    fsl, cache = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    inode = (fsl / "bin" / "xfibres_gpu").stat().st_ino
+    wrapper = (fsl / "share" / "fsl" / "bin" / "xfibres_gpu").read_bytes()
+    result = _copy(sh, fsl, _stage(sh, fsl))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (fsl / "bin" / "xfibres_gpu").read_text().endswith("echo xfibres_gpu\n")
+    orig = fsl / "bin" / "xfibres_gpu_orig"
+    assert orig.read_text().endswith("echo classic xfibres_gpu\n")
+    # Renamed, never written to: the conda package cache it shares is intact.
+    assert orig.stat().st_ino == inode
+    assert cache.read_text().endswith("echo classic xfibres_gpu\n")
+    assert (fsl / "share" / "fsl" / "bin" / "xfibres_gpu").read_bytes() == wrapper
+    assert sh("fsl_metal_is_ours", fsl, "bin/xfibres_gpu").returncode == 0
+
+
+def test_fsl_metal_copy_refuses_a_foreign_orig(sh):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "xfibres_gpu_orig", "echo someone else")
+    stage = _stage(sh, fsl)
+    before = _tree(fsl)
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 1
+    assert "bin/xfibres_gpu_orig already exists" in result.stdout
+    assert _tree(fsl) == before
+
+
+def test_fsl_metal_copy_failure_puts_fsl_xfibres_gpu_back(sh, stub):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    inode = (fsl / "bin" / "xfibres_gpu").stat().st_ino
+    stage = _stage(sh, fsl)
+    before = _tree(fsl)
+    stub(
+        "cp",
+        'case "$*" in *"/bin/probtrackx2_gpu") exit 1 ;; esac\nexec %s "$@"'
+        % bash_quote(str(sh.tools / "cp")),
+    )
+    result = _copy(sh, fsl, stage)
+    assert result.returncode == 1
+    assert "could not write" in result.stdout
+    assert _tree(fsl) == before
+    assert (fsl / "bin" / "xfibres_gpu").stat().st_ino == inode
+
+
+def test_fsl_metal_remove_puts_fsl_xfibres_gpu_back(sh):
+    fsl, cache = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    inode = (fsl / "bin" / "xfibres_gpu").stat().st_ino
+    before = _tree(fsl)
+    assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
+    result = sh("fsl_metal_remove", fsl)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _tree(fsl) == before
+    assert (fsl / "bin" / "xfibres_gpu").stat().st_ino == inode
+
+
+def test_fsl_metal_remove_after_an_interrupted_rename(sh):
+    """Renamed to _orig but the Metal file never written: put back."""
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    before = _tree(fsl)
+    assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
+    (fsl / "bin" / "xfibres_gpu").unlink()
+    assert sh("fsl_metal_remove", fsl).returncode == 0
+    assert _tree(fsl) == before
+
+
+def _fsl_update_rewrites_xfibres(fsl):
+    """What a conda update of FSL does: unlink the file, link the new one."""
+    (fsl / "bin" / "xfibres_gpu").unlink()
+    make_executable(fsl / "bin" / "xfibres_gpu", "echo newer classic xfibres_gpu")
+
+
+def test_fsl_metal_remove_after_an_fsl_update_keeps_fsl_file(sh):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
+    _fsl_update_rewrites_xfibres(fsl)
+    assert sh("fsl_metal_remove", fsl).returncode == 0
+    assert (fsl / "bin" / "xfibres_gpu").read_text().endswith("echo newer classic xfibres_gpu\n")
+    assert not (fsl / "bin" / "xfibres_gpu_orig").exists()
+    assert not (fsl / "bin" / "eddy_metal").exists()
+    assert not (fsl / "etc" / "swane-fsl-metal").exists()
+
+
+def test_fsl_metal_check_sees_an_fsl_update(sh):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "imtest", "echo 1")
+    assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
+    assert sh("fsl_metal_check", fsl).returncode == 0
+    _fsl_update_rewrites_xfibres(fsl)
+    result = sh("fsl_metal_check", fsl)
+    assert result.returncode == 1
+    assert "bin/xfibres_gpu: no longer the FSL Metal file" in result.stdout
+
+
+def test_fsl_metal_step_reinstalls_after_an_fsl_update(sh, stub):
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "imtest", "echo 1")
+    _stub_fsl_metal_pkg(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})) == "installed|1.0.20260423"
+    _fsl_update_rewrites_xfibres(fsl)
+    result = _metal_step(sh, stub, fsl)
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "installed|1.0.20260423"
+    assert (fsl / "bin" / "xfibres_gpu").read_text().endswith("echo xfibres_gpu\n")
+    # FSL's newer file is the one kept aside now.
+    assert (fsl / "bin" / "xfibres_gpu_orig").read_text().endswith(
+        "echo newer classic xfibres_gpu\n"
+    )
+
+
+def test_fsl_metal_step_installs_over_fsl_xfibres_gpu(sh, stub):
+    """FSL's own xfibres_gpu is not fsl-metal's package: installed."""
+    fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
+    make_executable(fsl / "bin" / "imtest", "echo 1")
+    _stub_fsl_metal_pkg(sh, stub)
+    result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+    assert result.returncode == 0, result.stderr
+    assert _state(result) == "installed|1.0.20260423"
 
 
 def _copy(sh, fsl, stage, env=None):

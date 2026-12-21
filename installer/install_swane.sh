@@ -1891,21 +1891,29 @@ fsl_step() {
 # fsl-metal (FSL_METAL_RELEASES_URL) ships Metal GPU ports of FSL tools as a
 # signed .pkg whose own installer replaces FSL's eddy, bedpostx, topup...
 # This installer never runs that .pkg: it verifies it, expands it without
-# root and adds only new files to the FSL SWANe uses, under names no FSL
-# package uses, so FSL's classic tools stay the default:
+# root and adds its tools to the FSL SWANe uses, leaving FSL's eddy and
+# bedpostx the default:
 #   bin/eddy_metal, bin/xfibres_gpu, bin/probtrackx2_gpu (as shipped),
 #   bin/bedpostx_metal (its bedpostx script, whose Metal path runs
 #   $FSLDIR/bin/xfibres_gpu; its bedpostx_gpu is not added: on Apple Silicon
 #   it only execs $FSLDIR/bin/bedpostx, which here is FSL's classic one),
-# a command wrapper for each in share/fsl/bin, and the manifest
-# etc/swane-fsl-metal (version=..., then one file=<path relative to FSLDIR>
-# per file written), the only list rerun, rollback and removal act on.
+# a command wrapper for each in share/fsl/bin (unless FSL already has one,
+# which runs the same $FSLDIR/bin/NAME), and the manifest etc/swane-fsl-metal
+# (fsl_metal_stage), the only list rerun, rollback and removal act on.
+# FSL has its own bin/xfibres_gpu (and may have bin/probtrackx2_gpu): the
+# Metal script runs that name, so FSL's file is renamed (mv, never copied
+# over: conda hard-links it to its package cache) to NAME_orig, and put back
+# on removal. A conda update that rewrites NAME is seen by its SHA-256 and
+# the tools are installed again on the next run.
 
 # The command that prints the macOS version (overridable for tests).
 SWANE_SW_VERS="${SWANE_SW_VERS-sw_vers}"
 # The executables added to $FSLDIR/bin, and the payload file each comes from
 # ("installed-name:payload-name", space-separated).
 FSL_METAL_FILES="eddy_metal:eddy_metal xfibres_gpu:xfibres_gpu probtrackx2_gpu:probtrackx2_gpu bedpostx_metal:bedpostx"
+# Those FSL may have too (FSL's own xfibres_gpu and probtrackx2_gpu): when
+# present, FSL's file is renamed to NAME_orig (space-separated).
+FSL_METAL_REPLACEABLE="xfibres_gpu probtrackx2_gpu"
 # The manifest, relative to FSLDIR.
 FSL_METAL_MANIFEST="etc/swane-fsl-metal"
 
@@ -1982,18 +1990,71 @@ fsl_metal_in_manifest() {
     printf '%s\n' "$files" | grep -xF -- "$2" >/dev/null
 }
 
+# fsl_metal_manifest_replaced FSLDIR: print the replaced= paths of the
+# manifest (FSL files renamed to PATH_orig), one per line, keeping only
+# bin/NAME for the NAMEs of FSL_METAL_REPLACEABLE.
+fsl_metal_manifest_replaced() {
+    local manifest line path name
+    manifest="$(fsl_metal_manifest "$1")"
+    [ -f "$manifest" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            replaced=*) path="${line#replaced=}" ;;
+            *) continue ;;
+        esac
+        for name in $FSL_METAL_REPLACEABLE; do
+            if [ "$path" = "bin/$name" ]; then
+                printf '%s\n' "$path"
+                break
+            fi
+        done
+    done <"$manifest"
+}
+
+# fsl_metal_is_replaced FSLDIR PATH: return 0 if the manifest records PATH
+# as an FSL file renamed to PATH_orig.
+fsl_metal_is_replaced() {
+    local paths
+    paths="$(fsl_metal_manifest_replaced "$1")"
+    printf '%s\n' "$paths" | grep -xF -- "$2" >/dev/null
+}
+
+# fsl_metal_manifest_sha FSLDIR PATH: print the SHA-256 the manifest records
+# for PATH (empty if none).
+fsl_metal_manifest_sha() {
+    local manifest line
+    manifest="$(fsl_metal_manifest "$1")"
+    [ -f "$manifest" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "sha256=$2 "*)
+                printf '%s\n' "${line#"sha256=$2 "}"
+                return 0
+                ;;
+        esac
+    done <"$manifest"
+}
+
+# fsl_metal_is_ours FSLDIR PATH: return 0 if $FSLDIR/PATH is the file this
+# installer wrote there: its SHA-256 is the one the manifest records.
+fsl_metal_is_ours() {
+    local expected actual
+    expected="$(fsl_metal_manifest_sha "$1" "$2")"
+    [ -n "$expected" ] && [ -f "$1/$2" ] || return 1
+    actual="$(sha256_of "$1/$2")" || return 1
+    [ "$expected" = "$actual" ]
+}
+
 # fsl_metal_upstream_present FSLDIR: return 0 if fsl-metal's own package was
-# installed into FSLDIR: its Metal binaries without our manifest listing
-# them, or FSL's bedpostx replaced by its Metal version. Prints the file
+# installed into FSLDIR: its bin/eddy_metal without our manifest listing it,
+# or FSL's bedpostx replaced by its Metal version (files FSL never has: FSL
+# has its own xfibres_gpu, and may have probtrackx2_gpu). Prints the file
 # that gave it away.
 fsl_metal_upstream_present() {
-    local name
-    for name in eddy_metal xfibres_gpu; do
-        if [ -e "$1/bin/$name" ] && ! fsl_metal_in_manifest "$1" "bin/$name"; then
-            printf '%s\n' "$1/bin/$name"
-            return 0
-        fi
-    done
+    if [ -e "$1/bin/eddy_metal" ] && ! fsl_metal_in_manifest "$1" "bin/eddy_metal"; then
+        printf '%s\n' "$1/bin/eddy_metal"
+        return 0
+    fi
     if [ -f "$1/bin/bedpostx" ] && grep -F 'Metal GPU Fast Path' "$1/bin/bedpostx" >/dev/null; then
         printf '%s\n' "$1/bin/bedpostx"
         return 0
@@ -2072,13 +2133,18 @@ fsl_metal_fetch() {
 }
 
 # fsl_metal_stage PAYLOAD STAGE FSLDIR: lay out in STAGE (a new directory)
-# exactly the files to add to FSLDIR, at their paths relative to FSLDIR:
+# exactly the files to write into FSLDIR, at their paths relative to FSLDIR:
 # the executables of FSL_METAL_FILES from PAYLOAD (an expanded package) in
 # bin, a command wrapper for each in share/fsl/bin (it execs
-# $FSLDIR/bin/NAME, like the wrappers FSL makes for its binaries) and the
-# manifest listing them.
+# $FSLDIR/bin/NAME, like the wrappers FSL makes for its binaries) unless
+# FSLDIR has one this installer did not write, and the manifest:
+#   version=VERSION
+#   file=PATH          each file written (bin, then share/fsl/bin)
+#   sha256=PATH HEX    the SHA-256 of each bin file written
+#   replaced=bin/NAME  an FSL file there (FSL_METAL_REPLACEABLE), renamed
+#                      to bin/NAME_orig
 fsl_metal_stage() {
-    local payload="$1" stage="$2" fsldir="$3" entry name source manifest
+    local payload="$1" stage="$2" fsldir="$3" entry name source manifest sha
     mkdir -p "$stage/bin" "$stage/share/fsl/bin" "$stage/etc" || return 1
     manifest="$stage/$FSL_METAL_MANIFEST"
     printf 'version=%s\n' "$FSL_METAL_VERSION" >"$manifest" || return 1
@@ -2087,14 +2153,30 @@ fsl_metal_stage() {
         source="${entry#*:}"
         cp "$payload/$source" "$stage/bin/$name" || return 1
         chmod 0755 "$stage/bin/$name" || return 1
-        printf 'file=bin/%s\n' "$name" >>"$manifest"
+        printf 'file=bin/%s\n' "$name" >>"$manifest" || return 1
     done
     for entry in $FSL_METAL_FILES; do
         name="${entry%%:*}"
+        if { [ -e "$fsldir/share/fsl/bin/$name" ] || [ -L "$fsldir/share/fsl/bin/$name" ]; } &&
+            ! fsl_metal_in_manifest "$fsldir" "share/fsl/bin/$name"; then
+            continue
+        fi
         printf '#!/usr/bin/env bash\nexec %s "$@"\n' "$(shell_quote "$fsldir/bin/$name")" \
             >"$stage/share/fsl/bin/$name" || return 1
         chmod 0755 "$stage/share/fsl/bin/$name" || return 1
-        printf 'file=share/fsl/bin/%s\n' "$name" >>"$manifest"
+        printf 'file=share/fsl/bin/%s\n' "$name" >>"$manifest" || return 1
+    done
+    for entry in $FSL_METAL_FILES; do
+        name="${entry%%:*}"
+        sha="$(sha256_of "$stage/bin/$name")" || return 1
+        printf 'sha256=bin/%s %s\n' "$name" "$sha" >>"$manifest" || return 1
+    done
+    for name in $FSL_METAL_REPLACEABLE; do
+        if fsl_metal_is_replaced "$fsldir" "bin/$name" ||
+            { { [ -e "$fsldir/bin/$name" ] || [ -L "$fsldir/bin/$name" ]; } &&
+                ! fsl_metal_in_manifest "$fsldir" "bin/$name"; }; then
+            printf 'replaced=bin/%s\n' "$name" >>"$manifest" || return 1
+        fi
     done
     chmod 0644 "$manifest"
 }
@@ -2133,8 +2215,9 @@ fsl_metal_privileged() {
     printf '1\n'
 }
 
-# fsl_metal_unwrite PRIVILEGED FSLDIR PATHS: best-effort removal of PATHS
-# (newline-separated, relative to FSLDIR) after a failed copy.
+# fsl_metal_unwrite PRIVILEGED FSLDIR PATHS [MOVED]: best-effort undo of a
+# failed copy: remove PATHS, then put each FSL file of MOVED (renamed to
+# PATH_orig) back. Both newline-separated, relative to FSLDIR.
 fsl_metal_unwrite() {
     local privileged="$1" fsldir="$2" path
     while IFS= read -r path; do
@@ -2144,24 +2227,49 @@ fsl_metal_unwrite() {
     done <<UNWRITE
 $3
 UNWRITE
+    while IFS= read -r path; do
+        if [ -n "$path" ]; then
+            fsl_metal_as "$privileged" rm -f "$fsldir/$path" >/dev/null 2>&1 || true
+            fsl_metal_as "$privileged" mv "$fsldir/${path}_orig" "$fsldir/$path" >/dev/null 2>&1 || true
+        fi
+    done <<MOVED
+${4:-}
+MOVED
 }
 
 # fsl_metal_copy STAGE FSLDIR: copy the files fsl_metal_stage laid out in
-# STAGE into FSLDIR, the manifest last, through sudo when FSLDIR is not
+# STAGE into FSLDIR, the manifest first, through sudo when FSLDIR is not
 # writable by the user (the new files then get the owner of $FSLDIR/bin).
-# Never overwrites a file the manifest of FSLDIR does not list. On failure
-# print the reason, remove what it wrote and return 1.
+# An FSL file the stage manifest marks replaced= is renamed to PATH_orig
+# first (mv: the file conda hard-links to its package cache is never
+# written to); any other file the manifest of FSLDIR does not list is never
+# overwritten. On failure print the reason, undo what it did and return 1.
 fsl_metal_copy() {
-    local stage="$1" fsldir="$2" privileged owner="" path paths written="" mode
+    local stage="$1" fsldir="$2" privileged owner="" path paths written="" moved="" mode
+    local replaced to_move=""
     # The manifest first: if the copy is interrupted, the files already
     # written are listed, so a rerun repairs or removes them.
     paths="$FSL_METAL_MANIFEST
 $(fsl_metal_manifest_files "$stage")"
+    replaced="$(fsl_metal_manifest_replaced "$stage")"
     while IFS= read -r path; do
         [ -n "$path" ] || continue
         [ "$path" != "$FSL_METAL_MANIFEST" ] || continue
-        if { [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; } &&
-            ! fsl_metal_in_manifest "$fsldir" "$path"; then
+        if fsl_metal_in_manifest "$fsldir" "$path"; then
+            continue
+        fi
+        if printf '%s\n' "$replaced" | grep -xF -- "$path" >/dev/null; then
+            if [ -e "$fsldir/${path}_orig" ] || [ -L "$fsldir/${path}_orig" ]; then
+                printf '%s_orig already exists in %s and was not made by this installer\n' "$path" "$fsldir"
+                return 1
+            fi
+            if [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; then
+                to_move="$to_move
+$path"
+            fi
+            continue
+        fi
+        if [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; then
             printf '%s already exists in %s and was not added by this installer\n' "$path" "$fsldir"
             return 1
         fi
@@ -2181,6 +2289,16 @@ PATHS
         if [ "$path" = "$FSL_METAL_MANIFEST" ]; then
             mode=0644
         fi
+        # Decided before the manifest was written (it lists PATH now).
+        if printf '%s\n' "$to_move" | grep -xF -- "$path" >/dev/null; then
+            if ! fsl_metal_as "$privileged" mv "$fsldir/$path" "$fsldir/${path}_orig"; then
+                printf 'could not rename %s/%s to %s_orig\n' "$fsldir" "$path" "$path"
+                fsl_metal_unwrite "$privileged" "$fsldir" "$written" "$moved"
+                return 1
+            fi
+            moved="$moved
+$path"
+        fi
         if fsl_metal_as "$privileged" mkdir -p "$(dirname "$fsldir/$path")" &&
             fsl_metal_as "$privileged" cp "$stage/$path" "$fsldir/$path" &&
             fsl_metal_as "$privileged" chmod "$mode" "$fsldir/$path" &&
@@ -2196,7 +2314,7 @@ $path"
                 written="$written
 $path"
             fi
-            fsl_metal_unwrite "$privileged" "$fsldir" "$written"
+            fsl_metal_unwrite "$privileged" "$fsldir" "$written" "$moved"
             return 1
         fi
     done <<PATHS
@@ -2205,9 +2323,12 @@ PATHS
 }
 
 # fsl_metal_remove FSLDIR: delete the files the manifest of FSLDIR lists
-# (fsl_metal_manifest_files: never a path outside FSLDIR), then the
-# manifest, through sudo when FSLDIR is not writable by the user. Nothing
-# to do without a manifest. On failure print the reason and return 1.
+# (fsl_metal_manifest_files: never a path outside FSLDIR) and put back each
+# FSL file it renamed to PATH_orig, then delete the manifest, through sudo
+# when FSLDIR is not writable by the user. A replaced PATH that is no longer
+# ours (an FSL update rewrote it) is FSL's newer file: it stays and the
+# older PATH_orig goes. Nothing to do without a manifest. On failure print
+# the reason and return 1.
 fsl_metal_remove() {
     local fsldir="$1" manifest privileged path failed=0
     manifest="$(fsl_metal_manifest "$fsldir")"
@@ -2218,6 +2339,21 @@ fsl_metal_remove() {
     fi
     while IFS= read -r path; do
         [ -n "$path" ] || continue
+        if fsl_metal_is_replaced "$fsldir" "$path"; then
+            if [ -e "$fsldir/$path" ] && ! fsl_metal_is_ours "$fsldir" "$path"; then
+                if [ -e "$fsldir/${path}_orig" ] || [ -L "$fsldir/${path}_orig" ]; then
+                    fsl_metal_as "$privileged" rm -f "$fsldir/${path}_orig" || failed=1
+                fi
+                continue
+            fi
+            if [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; then
+                fsl_metal_as "$privileged" rm -f "$fsldir/$path" || failed=1
+            fi
+            if [ -e "$fsldir/${path}_orig" ] || [ -L "$fsldir/${path}_orig" ]; then
+                fsl_metal_as "$privileged" mv "$fsldir/${path}_orig" "$fsldir/$path" || failed=1
+            fi
+            continue
+        fi
         if [ -e "$fsldir/$path" ] || [ -L "$fsldir/$path" ]; then
             fsl_metal_as "$privileged" rm -f "$fsldir/$path" || failed=1
         fi
@@ -2264,7 +2400,8 @@ run_with_timeout() {
 
 # fsl_metal_check FSLDIR: return 0 if the FSL Metal tools in FSLDIR can run
 # with that FSL: every file of FSL_METAL_FILES and its wrapper is there and
-# executable, each Metal binary, run with no arguments and FSLDIR set,
+# executable, each bin file whose SHA-256 the manifest records still has it
+# (an FSL update may rewrite a replaced one), each Metal binary, run with no arguments and FSLDIR set,
 # exits on its own (within FSL_METAL_CHECK_TIMEOUT seconds, default 30)
 # without a dynamic loader error or a signal (a usage message and any other
 # exit status are fine: no GPU work is started); and every $FSLDIR/bin tool
@@ -2280,6 +2417,11 @@ fsl_metal_check() {
                 return 1
             fi
         done
+        if [ -n "$(fsl_metal_manifest_sha "$fsldir" "bin/$name")" ] &&
+            ! fsl_metal_is_ours "$fsldir" "bin/$name"; then
+            printf 'bin/%s: no longer the FSL Metal file in %s (rewritten by an FSL update?)\n' "$name" "$fsldir"
+            return 1
+        fi
     done
     for name in eddy_metal xfibres_gpu probtrackx2_gpu; do
         status=0
@@ -2387,6 +2529,7 @@ fsl_metal_offer() {
     log_info "This Mac can use the FSL Metal GPU tools of fsl-metal (https://github.com/neurolabusc/fsl-metal):"
     log_info "experimental third-party ports of FSL's eddy, xfibres and probtrackx2 to Apple's Metal, under the FSL licence (non-commercial use only)."
     log_info "They are added next to the FSL in $fsldir as eddy_metal, xfibres_gpu, probtrackx2_gpu and bedpostx_metal; FSL's classic tools stay the default and SWANe keeps using them."
+    log_info "FSL's own xfibres_gpu (and probtrackx2_gpu, if any) is kept as xfibres_gpu_orig and put back by --remove-fsl-metal."
     if fsl_metal_needs_privileges "$fsldir"; then
         log_info "$fsldir is not writable by you: administrator rights (sudo) will be asked."
     fi

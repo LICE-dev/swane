@@ -603,7 +603,9 @@ jobs:
       # swane-fsl): after phase A's FSL update they must still be there;
       #   D: the custom FSL made root-owned, as a user FSL installed with sudo
       #      -> --fsl-metal adds the tools through sudo: only the manifest's
-      #      files are new (every other file byte-identical), all root-owned;
+      #      files are new, each FSL file it replaces (FSL's own xfibres_gpu)
+      #      is kept byte-identical as NAME_orig, every other file is
+      #      byte-identical, all root-owned;
       #   E: --remove-fsl-metal -> the custom FSL is back to its phase D
       #      state, file by file.
       # Every run must end without a summary warning, and the environment
@@ -813,11 +815,25 @@ jobs:
           grep -qF -- "==> Administrator rights (sudo) are needed to write into $custom" \
             "$RUNNER_TEMP/installer-log-D.txt" || fail "Phase D: the installer did not go through sudo"
           snapshot "$custom" >"$RUNNER_TEMP/custom-after-D.txt"
-          removed="$(LC_ALL=C comm -23 "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-D.txt")"
-          [ -z "$removed" ] || fail "Phase D: files of $custom changed or disappeared: $removed"
+          cat "$custom/etc/swane-fsl-metal"
+          replaced="$(sed -n 's/^replaced=//p' "$custom/etc/swane-fsl-metal" | LC_ALL=C sort)"
+          removed="$(LC_ALL=C comm -23 "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-D.txt" |
+            sed 's/^[0-9a-f]*  //' | LC_ALL=C sort)"
+          [ "$removed" = "$replaced" ] ||
+            fail "Phase D: files of $custom changed or disappeared: '$removed' (replaced: '$replaced')"
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            old="$(grep -E "^[0-9a-f]+  $path\$" "$RUNNER_TEMP/custom-before-D.txt" | sed 's/  .*//')"
+            new="$(grep -E "^[0-9a-f]+  ${path}_orig\$" "$RUNNER_TEMP/custom-after-D.txt" | sed 's/  .*//')"
+            [ -n "$old" ] && [ "$old" = "$new" ] ||
+              fail "Phase D: FSL's $path is not kept byte-identical as ${path}_orig"
+          done <<EOF
+          $replaced
+          EOF
           added="$(LC_ALL=C comm -13 "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-D.txt" |
             sed 's/^[0-9a-f]*  //' | LC_ALL=C sort)"
-          expected="$( (sed -n 's/^file=//p' "$custom/etc/swane-fsl-metal"; echo etc/swane-fsl-metal) | LC_ALL=C sort)"
+          expected="$( (sed -n 's/^file=//p' "$custom/etc/swane-fsl-metal"; echo etc/swane-fsl-metal
+            sed -n 's/^replaced=\(.*\)/\1_orig/p' "$custom/etc/swane-fsl-metal") | LC_ALL=C sort)"
           [ "$added" = "$expected" ] ||
             fail "Phase D: the new files are not exactly the manifest's: added '$added', manifest '$expected'"
           while IFS= read -r path; do
