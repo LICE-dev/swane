@@ -2373,13 +2373,18 @@ FILES
 # run_with_timeout SECONDS CMD ARGS...: run CMD (stdin from /dev/null, its
 # stderr merged into stdout) and kill it after SECONDS; return its exit
 # status, or 124 when it was killed for taking too long. macOS has no
-# "timeout" command.
+# "timeout" command. Interrupted (Ctrl-C, or killed), it kills CMD and its
+# watcher, removes its temporary file and exits 130 (143 for TERM): a
+# background CMD would otherwise ignore Ctrl-C and outlive the installer.
 run_with_timeout() {
-    local seconds="$1" pid watcher status=0 out
+    local seconds="$1" pid="" watcher="" status=0 out traps
     shift
     # Output through a file, not the caller's pipe: a child CMD started and
     # that outlives the kill must not keep the caller's $(...) waiting.
     out="$(mktemp "${TMPDIR:-/tmp}/swane-run.XXXXXX")" || return 1
+    traps="$(trap -p INT TERM)"
+    trap 'run_with_timeout_stop "$pid" "$watcher" "$out"; exit 130' INT
+    trap 'run_with_timeout_stop "$pid" "$watcher" "$out"; exit 143' TERM
     "$@" </dev/null >"$out" 2>&1 &
     pid=$!
     # The watcher's own output goes nowhere: a leftover "sleep" holding the
@@ -2387,6 +2392,8 @@ run_with_timeout() {
     (sleep "$seconds" && kill -9 "$pid") >/dev/null 2>&1 &
     watcher=$!
     wait "$pid" || status=$?
+    trap - INT TERM
+    eval "$traps"
     cat "$out"
     rm -f "$out"
     if kill -0 "$watcher" 2>/dev/null; then
@@ -2396,6 +2403,18 @@ run_with_timeout() {
     fi
     wait "$watcher" 2>/dev/null || true
     return 124
+}
+
+# run_with_timeout_stop PID WATCHER FILE: kill PID and WATCHER (either may
+# be empty or gone) and remove FILE.
+run_with_timeout_stop() {
+    if [ -n "$1" ]; then
+        kill -9 "$1" 2>/dev/null || true
+    fi
+    if [ -n "$2" ]; then
+        kill "$2" 2>/dev/null || true
+    fi
+    rm -f "$3"
 }
 
 # fsl_metal_check FSLDIR: return 0 if the FSL Metal tools in FSLDIR can run
@@ -2473,10 +2492,13 @@ fsl_metal_set_result() {
 }
 
 # fsl_metal_install FSLDIR: download, verify and add the FSL Metal tools to
-# FSLDIR, then check them; on any failure nothing of them is left in FSLDIR,
-# FSL_METAL_FAILURE says why and the status is 1 (2 when the check failed:
-# the tools do not run with that FSL; 3 when, after that, they could not all
-# be removed). Call it directly, not inside $(...).
+# FSLDIR, then check them. Tools of this installer already in FSLDIR (another
+# version, or broken) are removed only once the new ones are downloaded and
+# verified: a failed download leaves them as they were. On any later failure
+# nothing of them is left in FSLDIR. FSL_METAL_FAILURE says why and the
+# status is 1 (2 when the check failed: the tools do not run with that FSL;
+# 3 when, after that, they could not all be removed). Call it directly, not
+# inside $(...).
 FSL_METAL_FAILURE=""
 fsl_metal_install() {
     local fsldir="$1" work payload reason
@@ -2494,6 +2516,13 @@ fsl_metal_install() {
         FSL_METAL_FAILURE="could not prepare the files to install"
         rm -rf "$work"
         return 1
+    fi
+    if fsl_metal_manifest_version "$fsldir" >/dev/null; then
+        if ! reason="$(fsl_metal_remove "$fsldir")"; then
+            FSL_METAL_FAILURE="the old FSL Metal tools could not be removed: $reason"
+            rm -rf "$work"
+            return 1
+        fi
     fi
     log_info "Adding the FSL Metal tools $FSL_METAL_VERSION to $fsldir"
     if ! reason="$(fsl_metal_copy "$work/stage" "$fsldir")"; then
@@ -2545,8 +2574,11 @@ fsl_metal_offer() {
 #   --no-fsl-metal: nothing (an installed copy stays);
 #   installed at the pinned version and working: nothing asked;
 #   installed but stale or broken (e.g. after an FSL update): reinstalled
-#   without asking;
+#   without asking (a warning instead when FSLDIR needs sudo and there is
+#   none);
 #   fsl-metal's own package installed in that FSL: left as it is;
+#   FSLDIR not writable by us and no sudo: not offered (--fsl-metal: a
+#   warning);
 #   otherwise offered (fsl_metal_offer) and installed.
 # Sets FSL_METAL_RESULT_*; call it directly, not inside $(...).
 fsl_metal_step() {
@@ -2608,15 +2640,26 @@ fsl_metal_step() {
             fsl_metal_set_result existing "$FSL_METAL_VERSION"
             return 0
         fi
-        log_info "Reinstalling the FSL Metal tools in $fsldir (another version, or they no longer run with this FSL)"
-        if ! reason="$(fsl_metal_remove "$fsldir")"; then
-            log_warn "The old FSL Metal tools could not be removed from $fsldir: $reason"
+        if fsl_metal_needs_privileges "$fsldir" && ! can_run_privileged; then
+            log_warn "The FSL Metal tools in $fsldir need reinstalling (another version, or they no longer run with this FSL), but $fsldir is not writable by you and sudo is not available: rerun as its owner"
             fsl_metal_set_result failed "$FSL_METAL_VERSION"
             return 0
         fi
+        log_info "Reinstalling the FSL Metal tools in $fsldir (another version, or they no longer run with this FSL)"
     elif found="$(fsl_metal_upstream_present "$fsldir")"; then
         log_info "fsl-metal's own package is already installed in $fsldir (found $found): left as it is"
         fsl_metal_set_result existing-upstream -
+        return 0
+    elif fsl_metal_needs_privileges "$fsldir" && ! can_run_privileged; then
+        # No question that promises sudo, and nothing downloaded, when the
+        # tools could not be written anyway.
+        if [ "$FSL_METAL" = "1" ]; then
+            log_warn "The FSL Metal tools were not installed: $fsldir is not writable by you and sudo is not available"
+            fsl_metal_set_result failed "$FSL_METAL_VERSION"
+        else
+            log_info "The FSL Metal tools are not offered: $fsldir is not writable by you and sudo is not available"
+            fsl_metal_set_result skipped -
+        fi
         return 0
     elif ! fsl_metal_offer "$fsldir"; then
         fsl_metal_set_result skipped -

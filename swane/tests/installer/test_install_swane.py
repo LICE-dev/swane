@@ -5812,6 +5812,25 @@ def test_run_with_timeout_returns_the_status(sh):
     assert result.stdout == "out\nerr\n"
 
 
+@pytest.mark.parametrize("signal_name", ["INT", "TERM"])
+def test_run_with_timeout_stops_the_command_when_interrupted(sh, signal_name):
+    """Ctrl-C (or a kill) during the check leaves no probe running and no
+    temporary file behind."""
+    pid_file = sh.tmp / "probe.pid"
+    snippet = (
+        '(run_with_timeout 600 bash -c \'echo $$ > "$PIDF"; exec sleep 600\') & '
+        "rwt=$!; "
+        'i=0; while [ $i -lt 100 ] && [ ! -s "$PIDF" ]; do sleep 0.1; i=$((i+1)); done; '
+        "kill -%s $rwt; wait $rwt || true; "
+        'probe=$(cat "$PIDF"); '
+        "i=0; while [ $i -lt 50 ] && kill -0 $probe 2>/dev/null; do sleep 0.1; i=$((i+1)); done; "
+        'if kill -0 $probe 2>/dev/null; then kill -9 $probe; echo alive; else echo gone; fi; '
+        'ls "$TMPDIR" | grep "^swane-run" || true' % signal_name
+    )
+    result = sh.code(snippet, env={"PIDF": str(pid_file)}, timeout=30)
+    assert result.stdout.splitlines() == ["gone"], (result.stdout, result.stderr)
+
+
 def _metal_step(sh, stub, fsl, env=None, tty=None, machine="arm64", version="15.1"):
     """Run fsl_metal_step with SWANe's FSL in ``fsl``; stdout ends with
     ``<state>|<version>``, then the summary warnings."""
@@ -5972,6 +5991,23 @@ def test_fsl_metal_step_reinstalls_when_the_check_fails(sh, stub):
     assert (fsl / "bin" / "eddy_metal").is_file()
 
 
+def test_fsl_metal_step_reinstall_keeps_the_old_tools_if_the_download_fails(sh, stub):
+    """The old version is removed only once the new one is downloaded and
+    verified: a failed download leaves the installed tools as they were."""
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    manifest = fsl / "etc" / "swane-fsl-metal"
+    manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
+    before = _tree(fsl)
+    _stub_fsl_metal_pkg(sh, stub, digest="a" * 64)
+    result = _metal_step(sh, stub, fsl)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "failed|1.0.20260423"
+    assert "checksum" in lines[1]
+    assert _tree(fsl) == before
+
+
 def test_fsl_metal_step_check_failure_rolls_back(sh, stub):
     fsl = _ready_fsl(
         sh,
@@ -6024,6 +6060,53 @@ def test_fsl_metal_step_user_fsl_with_sudo(sh, stub):
     assert result.returncode == 0, result.stderr
     assert _state(result) == "installed|1.0.20260423"
     assert [c for c in stub.calls("sudo") if c.startswith("sudo cp ")]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+@pytest.mark.parametrize("asked", ["prompt", "flag"])
+def test_fsl_metal_step_read_only_fsl_without_sudo(sh, stub, asked):
+    """An FSL we cannot write into, and no sudo: no question that promises
+    sudo, nothing downloaded; --fsl-metal gets a warning saying why."""
+    fsl = _ready_fsl(sh, stub)
+    (fsl / "bin").chmod(0o555)
+    try:
+        if asked == "flag":
+            result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
+        else:
+            result = _metal_step(sh, stub, fsl, tty="yes\n")
+    finally:
+        (fsl / "bin").chmod(0o755)
+    assert result.returncode == 0, result.stderr
+    assert "will be asked" not in result.stderr
+    assert "Install the FSL Metal GPU tools" not in result.stderr
+    assert stub.calls("curl") == []
+    lines = result.stdout.splitlines()
+    if asked == "flag":
+        assert lines[0] == "failed|1.0.20260423"
+        assert "sudo is not available" in lines[1]
+    else:
+        assert lines[0] == "skipped|-"
+        assert "sudo is not available" in result.stderr
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
+def test_fsl_metal_step_stale_in_read_only_fsl_without_sudo_warns(sh, stub):
+    fsl = _ready_fsl(sh, stub)
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    manifest = fsl / "etc" / "swane-fsl-metal"
+    manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
+    before = _tree(fsl)
+    (fsl / "bin").chmod(0o555)
+    try:
+        result = _metal_step(sh, stub, fsl)
+    finally:
+        (fsl / "bin").chmod(0o755)
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "failed|1.0.20260423"
+    assert "sudo is not available" in lines[1]
+    assert len(stub.calls("curl")) == 1
+    assert _tree(fsl) == before
 
 
 def test_fsl_metal_step_remove(sh, stub):
