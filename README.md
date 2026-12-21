@@ -72,7 +72,7 @@ The installation of some of these dependencies can be tricky. If you're not hand
 
 | **Software** | **Minimum Version** | **Official Installation Guide** |
 | --- | --- | --- |
-| [fsl](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/) | [6.0.7.8](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation) | [Link](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation#Installing_FSL) |
+| [fsl](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/) | [6.0.7.18](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation) | [Link](https://fsl.fmrib.ox.ac.uk/fsl/fslwiki/FslInstallation#Installing_FSL) |
 | [FreeSurfer](https://surfer.nmr.mgh.harvard.edu/) | [7.3.2](https://github.com/freesurfer/freesurfer/tree/v7.3.2) | [Linux](https://surfer.nmr.mgh.harvard.edu/fswiki/FS7_linux) - [macOS](https://surfer.nmr.mgh.harvard.edu/fswiki/FS7_mac) |
 | [3D Slicer](https://www.slicer.org/) | [5.2.1](https://www.slicer.org/wiki/Documentation/Nightly/FAQ/General#Where_can_I_download_Slicer.3F) | [Linux](https://slicer.readthedocs.io/en/latest/user_guide/getting_started.html#linux) - [macOS](https://slicer.readthedocs.io/en/latest/user_guide/getting_started.html#mac) |
 | [graphviz](https://graphviz.org/) | [0.2.2](https://github.com/graphp/graphviz/tree/v0.2.2) | [Linux](https://graphviz.org/download/#linux) - [macOS](https://graphviz.org/download/#mac) |
@@ -218,7 +218,7 @@ This project includes subsection derived from other software, which licenses can
 
 - **Venous CT** renamed to **CT angiography**: the input slots are now "Non-contrast CT" and "CT angiography 1/2/3". The `venous_ct*` DICOM folders of existing subjects are renamed to `ct_angiography*` on load; the registered result is now `r-ct_angiography_inskull` (was `r-veins_ct_inskull`); the CT workflow preferences of existing subjects are reset to their defaults.
 - **Python requirement**: from >=3.10 to >=3.12.
-- **FSL requirement**: from >=6.0.6 to >=6.0.7.8.
+- **FSL requirement**: from >=6.0.6 to >=6.0.7.18.
 - **FSL** is now a **recommended** dependency: SWANe runs all the analyses except the Resting State fMRI with the new default processing engines, which do not need FSL. The FSL engines can still be selected when FSL is installed; a stored FSL engine choice falls back to the default if FSL is not detected.
 - **New default processing engines**: ANTs (antspynet) for brain extraction, dipy (CSD + RecoBundles) for tractography, ANTs (antspyx Atropos) for tissue segmentation and Python (nilearn/scikit-learn) for task fMRI. Registration still runs with ANTs (antspyx).
 - **Resting State fMRI** requires FSL: without FSL the Resting State fMRI optional series cannot be enabled.
