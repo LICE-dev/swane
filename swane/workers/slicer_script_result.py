@@ -1550,6 +1550,105 @@ def show_node(node):
         comp_node.SetBackgroundVolumeID(node.GetID())
 
 
+# Tract colours (RGB in [0, 1]), shared by the XTRACT maps and the dipy bundles
+# so both engines show a tract in the same colour. Every tract of the TRACTS
+# preference list needs an entry here (a regression test checks it).
+TRACT_COLORS = {
+    "cst": [0, 0, 1],
+    "or": [0, 1, 0],
+    "af": [1, 0, 1],
+    "fx": [0, 1, 1],
+    "ar": [1, 0.5, 0],
+    "atr": [1, 0, 0],
+    "cbd": [1, 1, 0],
+    "cbp": [0.6, 0.4, 0.2],
+    "cbt": [1, 0.75, 0.8],
+    "fa": [0.5, 0, 0.5],
+    "ifo": [0.5, 0.5, 0],
+    "ilf": [0, 0.5, 0.5],
+    "mdlf": [0.75, 0.6, 1],
+    "str": [0.5, 0, 0],
+    "uf": [1, 0.85, 0.6],
+    "vof": [0.5, 0.5, 0.5],
+}
+# Cycled, in sorted name order, for tracts missing from TRACT_COLORS.
+FALLBACK_TRACT_COLORS = [
+    [0.9, 0.6, 0.1],
+    [0.3, 0.7, 0.9],
+    [0.8, 0.3, 0.5],
+    [0.6, 0.8, 0.2],
+]
+# Threshold used only when a tract's waytotal file is missing or unreadable.
+TRACT_FALLBACK_THRESHOLDS = {"af": 1500}
+DEFAULT_TRACT_FALLBACK_THRESHOLD = 500
+
+XTRACT_MAP_PATTERN = re.compile(r"^r-(.+)_(lh|rh)\.nii\.gz$")
+
+
+def discover_xtract_tracts(dti_dir: str, side: str) -> list:
+    """
+    List the tracts that have an XTRACT probability map for one hemisphere.
+
+    Parameters
+    ----------
+    dti_dir : str
+        Directory containing DTI tractography outputs.
+    side : str
+        Hemisphere side identifier ('lh' or 'rh').
+
+    Returns
+    -------
+    list of str
+        Sorted tract names ``<tract>`` for which ``r-<tract>_<side>.nii.gz``
+        exists. Sorted so the result does not depend on the filesystem listing
+        order. Empty if the directory does not exist.
+    """
+    if not os.path.isdir(dti_dir):
+        return []
+    names = []
+    for file_name in os.listdir(dti_dir):
+        match = XTRACT_MAP_PATTERN.match(file_name)
+        if match and match.group(2) == side:
+            names.append(match.group(1))
+    return sorted(names)
+
+
+def build_tract_dicts(names) -> dict:
+    """
+    Build the tract descriptions used by :func:`tract_model` and
+    :func:`tract_bundle`.
+
+    Parameters
+    ----------
+    names : iterable of str
+        Tract names.
+
+    Returns
+    -------
+    dict
+        ``{name: {"name": name, "thr": fallback threshold, "color": RGB}}``.
+        Colours come from ``TRACT_COLORS``; names missing from it get
+        ``FALLBACK_TRACT_COLORS`` in turn, in sorted name order, so the result
+        does not depend on the order of ``names``.
+    """
+    tracts = {}
+    fallback_index = 0
+    for name in sorted(set(names)):
+        if name in TRACT_COLORS:
+            color = TRACT_COLORS[name]
+        else:
+            color = FALLBACK_TRACT_COLORS[fallback_index % len(FALLBACK_TRACT_COLORS)]
+            fallback_index += 1
+        tracts[name] = {
+            "name": name,
+            "thr": TRACT_FALLBACK_THRESHOLDS.get(
+                name, DEFAULT_TRACT_FALLBACK_THRESHOLD
+            ),
+            "color": color,
+        }
+    return tracts
+
+
 def tract_model(
     segmentation_node,
     dti_dir: str,
@@ -1780,17 +1879,28 @@ def tract_bundle(dti_dir: str, tract: dict, side: str = None):
     display_node.SetVisibility2D(True)
 
 
+# The dipy bundles loaded in the scene, in load order (unchanged set).
+DIPY_SLICER_TRACTS = ("cst", "af", "or", "fx")
+
+
 def main_tract(dti_dir: str, scene_dir: str, dti_threshold: float = 0.0035):
     """
     Create DTI tractography segmentations and export them as 3D models.
 
-    For each hemisphere (LH, RH) and each tract, this function branches on the
-    result format:
-    - ``r-<tract>_<side>.vtp`` (dipy): loaded as a fiber bundle model, in the
+    Two result formats are handled:
+    - ``r-<tract>_<side>.nii.gz`` (FSL XTRACT): every map found in ``dti_dir``
+      is loaded as a probability map and thresholded into a segment of a
+      per-hemisphere segmentation node, which is then saved to disk. Tracts are
+      added in sorted name order, coloured from ``TRACT_COLORS``.
+    - ``r-<tract>_<side>.vtp`` / ``r-<tract>.vtp`` (dipy): the bundles of
+      ``DIPY_SLICER_TRACTS`` are loaded as fiber bundle models, in the
       reference space, with no thresholding.
-    - ``r-<tract>_<side>.nii.gz`` (FSL): loaded as a probability map,
-      thresholded into a segment of a per-hemisphere segmentation node, which
-      is then saved to disk.
+
+    When a tract has both (e.g. results left by an engine switch on a resumed
+    run), the newer file wins, the XTRACT map on a tie. Per side; the bilateral
+    dipy bundle wins only if it is newer than the tract's XTRACT maps on both
+    sides, and then replaces both. A hemisphere left with no XTRACT map gets no
+    segmentation node and no file.
 
     Parameters
     ----------
@@ -1811,36 +1921,51 @@ def main_tract(dti_dir: str, scene_dir: str, dti_threshold: float = 0.0035):
         return
 
     sides = ["rh", "lh"]
-    tracts = [
-        {"name": "cst", "thr": 500, "color": [0, 1, 0]},
-        {"name": "af", "thr": 1500, "color": [1, 0, 1]},
-        {"name": "or", "thr": 500, "color": [1, 1, 0]},
-        {"name": "fx", "thr": 500, "color": [0, 1, 1]},
-    ]
+    xtract_names = {side: discover_xtract_tracts(dti_dir, side) for side in sides}
+    # Colours are assigned over both sides together, so a tract computed on one
+    # side only keeps the colour it would have with both.
+    xtract_tracts = build_tract_dicts(xtract_names["lh"] + xtract_names["rh"])
+    dipy_tracts = build_tract_dicts(DIPY_SLICER_TRACTS)
 
     print("SLICERLOADER: Creating DTI tract 3D models (this may take a few minutes)")
 
-    # Handle dipy bilateral tracts (e.g. fornix) once, independent of hemisphere
+    def xtract_mtime(name, side):
+        return os.path.getmtime(os.path.join(dti_dir, f"r-{name}_{side}.nii.gz"))
+
+    # Handle dipy bilateral tracts (e.g. fornix) once, independent of hemisphere.
+    # It loses to the XTRACT maps of the same tract if any of them is at least
+    # as recent; otherwise it replaces them on both sides.
     bilateral_dipy_tracts = set()
-    for tract in tracts:
-        if os.path.exists(os.path.join(dti_dir, f"r-{tract['name']}.vtp")):
-            tract_bundle(dti_dir=dti_dir, tract=tract, side=None)
-            bilateral_dipy_tracts.add(tract["name"])
+    for name in DIPY_SLICER_TRACTS:
+        bundle_file = os.path.join(dti_dir, f"r-{name}.vtp")
+        if not os.path.exists(bundle_file):
+            continue
+        map_mtimes = [xtract_mtime(name, s) for s in sides if name in xtract_names[s]]
+        if map_mtimes and max(map_mtimes) >= os.path.getmtime(bundle_file):
+            continue
+        tract_bundle(dti_dir=dti_dir, tract=dipy_tracts[name], side=None)
+        bilateral_dipy_tracts.add(name)
+        for s in sides:
+            if name in xtract_names[s]:
+                xtract_names[s].remove(name)
 
     for side in sides:
-        # Branch per tract on the result format: dipy writes a .vtp bundle,
-        # FSL a .nii.gz probability map. Only the latter needs a segmentation.
-        volume_tracts = []
-        for tract in tracts:
-            if tract["name"] in bilateral_dipy_tracts:
+        for name in DIPY_SLICER_TRACTS:
+            if name in bilateral_dipy_tracts:
                 continue
-            if os.path.exists(os.path.join(dti_dir, f"r-{tract['name']}_{side}.vtp")):
-                tract_bundle(dti_dir=dti_dir, tract=tract, side=side)
-            else:
-                volume_tracts.append(tract)
+            bundle_file = os.path.join(dti_dir, f"r-{name}_{side}.vtp")
+            if not os.path.exists(bundle_file):
+                continue
+            # A tract with both results (e.g. left by an engine switch on a
+            # resumed run): the newer file wins, XTRACT on a tie.
+            if name in xtract_names[side]:
+                if xtract_mtime(name, side) >= os.path.getmtime(bundle_file):
+                    continue
+                xtract_names[side].remove(name)
+            tract_bundle(dti_dir=dti_dir, tract=dipy_tracts[name], side=side)
 
-        # Every tract of this hemisphere came from dipy: nothing to threshold.
-        if not volume_tracts:
+        # No XTRACT map on this hemisphere: nothing to threshold.
+        if not xtract_names[side]:
             continue
 
         # Create a segmentation node for the current hemisphere
@@ -1849,11 +1974,11 @@ def main_tract(dti_dir: str, scene_dir: str, dti_threshold: float = 0.0035):
         )
         segmentation_node.CreateDefaultDisplayNodes()
 
-        for tract in volume_tracts:
+        for name in xtract_names[side]:
             tract_model(
                 segmentation_node=segmentation_node,
                 dti_dir=dti_dir,
-                tract=tract,
+                tract=xtract_tracts[name],
                 side=side,
                 dti_threshold=dti_threshold,
             )
