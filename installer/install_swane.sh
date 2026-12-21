@@ -2373,9 +2373,10 @@ FILES
 # run_with_timeout SECONDS CMD ARGS...: run CMD (stdin from /dev/null, its
 # stderr merged into stdout) and kill it after SECONDS; return its exit
 # status, or 124 when it was killed for taking too long. macOS has no
-# "timeout" command. Interrupted (Ctrl-C, or killed), it kills CMD and its
-# watcher, removes its temporary file and exits 130 (143 for TERM): a
-# background CMD would otherwise ignore Ctrl-C and outlive the installer.
+# "timeout" command. Interrupted (Ctrl-C, or a TERM to its process group),
+# it kills CMD and its watcher, removes its temporary file and exits 130
+# (143 for TERM): a background CMD would otherwise ignore Ctrl-C and outlive
+# the installer.
 run_with_timeout() {
     local seconds="$1" pid="" watcher="" status=0 out traps
     shift

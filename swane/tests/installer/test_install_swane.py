@@ -9,8 +9,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -5812,23 +5814,62 @@ def test_run_with_timeout_returns_the_status(sh):
     assert result.stdout == "out\nerr\n"
 
 
+def _probe_alive(pid):
+    """True while process ``pid`` exists (waits up to 5 s for it to go)."""
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 @pytest.mark.parametrize("signal_name", ["INT", "TERM"])
 def test_run_with_timeout_stops_the_command_when_interrupted(sh, signal_name):
-    """Ctrl-C (or a kill) during the check leaves no probe running and no
-    temporary file behind."""
+    """Ctrl-C during the check (SIGINT to the whole foreground process
+    group, as a terminal sends it: the background command ignores it), or a
+    TERM to that group, leaves no probe running and no temporary file
+    behind. run_with_timeout runs in the foreground inside $(...), as
+    fsl_metal_check calls it."""
     pid_file = sh.tmp / "probe.pid"
     snippet = (
-        '(run_with_timeout 600 bash -c \'echo $$ > "$PIDF"; exec sleep 600\') & '
-        "rwt=$!; "
-        'i=0; while [ $i -lt 100 ] && [ ! -s "$PIDF" ]; do sleep 0.1; i=$((i+1)); done; '
-        "kill -%s $rwt; wait $rwt || true; "
-        'probe=$(cat "$PIDF"); '
-        "i=0; while [ $i -lt 50 ] && kill -0 $probe 2>/dev/null; do sleep 0.1; i=$((i+1)); done; "
-        'if kill -0 $probe 2>/dev/null; then kill -9 $probe; echo alive; else echo gone; fi; '
-        'ls "$TMPDIR" | grep "^swane-run" || true' % signal_name
+        'out=$(run_with_timeout 600 bash -c \'echo $$ > "$PIDF"; exec sleep 600\'); '
+        "echo finished"
     )
-    result = sh.code(snippet, env={"PIDF": str(pid_file)}, timeout=30)
-    assert result.stdout.splitlines() == ["gone"], (result.stdout, result.stderr)
+    proc = subprocess.Popen(
+        [BASH, "-c", 'source "$0"; ' + snippet, str(SCRIPT)],
+        env=sh.environment({"PIDF": str(pid_file)}),
+        cwd=str(sh.tmp),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    probe = None
+    try:
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.1)
+        probe = int(pid_file.read_text())
+        os.killpg(proc.pid, getattr(signal, "SIG" + signal_name))
+        stdout, _ = proc.communicate(timeout=20)
+        alive = _probe_alive(probe)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        if probe is not None:
+            try:
+                os.kill(probe, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    assert not alive, "the probed command outlived the interrupt"
+    assert "finished" not in stdout
+    assert proc.returncode != 0
+    assert list(sh.tmpdir.glob("swane-run.*")) == []
 
 
 def _metal_step(sh, stub, fsl, env=None, tty=None, machine="arm64", version="15.1"):
