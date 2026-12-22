@@ -220,7 +220,7 @@ AXES = (
         # need FSL and only the passes running that chain pin it (see
         # unread_axes): on an FSL-free host the axis is reported unreachable
         # rather than claimed by a pass whose engines never look at it.
-        # cuda=true also needs a GPU; "cuda" is listed first so a GPU-less FSL
+        # cuda=true also needs a GPU (CUDA or fsl-metal); "cuda" is listed first so a GPU-less FSL
         # host keeps reporting the missing GPU. Unpinned passes ride the config
         # default (false), which nothing outside that chain reads.
         gates={"false": "fsl", "true": ("cuda", "fsl")},
@@ -822,7 +822,7 @@ PASSES = (
     ),
     # The GPU counterpart: same chain with cuda=true. It requires a usable GPU
     # (see _PASS_REQUIREMENTS), so on a GPU-less host it is skipped and the CPU
-    # baseline above is the only tractography pass; on a CUDA host both run and
+    # baseline above is the only tractography pass; on a CUDA or fsl-metal host both run and
     # the GPU and CPU paths of eddy/BEDPOSTX/ProbTrackX are both exercised.
     PassSpec(
         name="dti_tractography_gpu",

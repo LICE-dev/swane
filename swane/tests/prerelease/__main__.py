@@ -126,9 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
     behaviour.add_argument(
         "--no-cuda",
         action="store_true",
-        help="pretend the host has no GPU: force the CUDA capability off so "
-        "the CUDA paths (eddy/bedpostx/probtrackx) downgrade to CPU. Useful on "
-        "a box whose GPU is present but has a broken CUDA/FSL build.",
+        help="pretend the host has no GPU: force the GPU capability off so "
+        "the CUDA/Metal paths (eddy/bedpostx/probtrackx) downgrade to CPU. Useful on "
+        "a box whose GPU is present but has a broken CUDA/FSL/fsl-metal build.",
     )
     behaviour.add_argument(
         "--no-ground-truth",

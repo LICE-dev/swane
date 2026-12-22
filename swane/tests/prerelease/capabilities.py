@@ -1,7 +1,7 @@
 """What this machine can actually run.
 
 The pre-release suite sweeps configuration axes that each need something from
-the host: FreeSurfer for recon-all, a GPU for the CUDA paths, enough RAM for
+the host: FreeSurfer for recon-all, a GPU for the CUDA/Metal paths, enough RAM for
 the Synth tools, the XTRACT protocol data for real tractography, Slicer for
 the CT-angiography endocranium segmentation.
 
@@ -351,13 +351,18 @@ def _probe_tractography(caps: Capabilities) -> None:
 
 def _probe_gpu(caps: Capabilities) -> None:
     try:
-        is_cuda = ResourceManager.is_cuda()
+        is_gpu = ResourceManager.is_gpu_usable()
     except Exception:
-        is_cuda = False
+        is_gpu = False
     caps.add(
         "cuda",
-        is_cuda,
-        "GPU detected" if is_cuda else "no GPU detected; CUDA axes are dropped",
+        is_gpu,
+        (
+            "usable GPU detected"
+            if is_gpu
+            else "no GPU detected (CUDA, or Apple Silicon with fsl-metal); "
+            "GPU axes are dropped"
+        ),
     )
 
 

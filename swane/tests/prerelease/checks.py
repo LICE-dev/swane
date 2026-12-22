@@ -375,9 +375,9 @@ GPU_TRACT_DICE_MIN = 0.4
 
 
 def check_cpu_gpu_equivalence(cpu_result, gpu_result) -> list:
-    """Cross-check a CUDA tractography pass against its CPU counterpart.
+    """Cross-check a GPU tractography pass against its CPU counterpart.
 
-    ``dti_tractography`` (CPU) and ``dti_tractography_gpu`` (CUDA) run the
+    ``dti_tractography`` (CPU) and ``dti_tractography_gpu`` (CUDA or fsl-metal) run the
     same eddy/bedpostx/probtrackx pipeline over the identical phantom exam;
     only the compute backend differs. Both passing their own checks
     independently (the ``_check_*`` functions above) only says each is
