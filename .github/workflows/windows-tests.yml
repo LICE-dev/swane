@@ -384,15 +384,6 @@ jobs:
           cat "$FSLDIR/etc/fslversion"
           which bet flirt fnirt eddy_cpu dtifit bedpostx probtrackx2 melodic
           python -c "from swane.utils.DependencyManager import DependencyManager as D; d = D.check_fsl(); print(d.state, d.label); assert d.state.name == 'DETECTED'"
-      # TEMPORARY: do the fsl-metal tools run on this runner's GPU?
-      - name: Install the FSL Metal tools
-        if: ${{ runner.os == 'macOS' }}
-        shell: bash
-        run: |
-          system_profiler SPDisplaysDataType || true
-          bash -c '. installer/install_swane.sh; fsl_metal_install "$FSLDIR" || { echo "$FSL_METAL_FAILURE"; exit 1; }'
-          which eddy_metal bedpostx_metal probtrackx2_gpu
-          python -c "from swane.utils.ResourceManager import ResourceManager as R; print(R.is_cuda(), R.is_metal()); assert R.is_metal()"
       # Only the passes gated on Slicer (plan.passes_needing) pay for it.
       - name: Install Slicer
         if: ${{ contains(fromJSON(needs.prerelease-plan.outputs.slicer_passes), matrix.pass) }}
@@ -432,7 +423,7 @@ jobs:
       - name: Run pass
         shell: bash
         run: >
-          python -m swane.tests.prerelease --only dti_tractography dti_tractography_gpu
+          python -m swane.tests.prerelease --only ${{ matrix.pass }}
           --cores "$SWP_CORES" --ram "$SWP_RAM" --work-dir "$SWP_WORK_DIR" --timeout 5
       # Reports and logs only: never dicom/, the phantom or result volumes.
       # Per-pass layout: <work dir>/<pass>/{pass_result.json,log/}; crash files
