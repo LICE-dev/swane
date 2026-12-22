@@ -43,14 +43,13 @@ def test_eddy_on_cuda(monkeypatch, tmp_path, tools, expected):
     assert eddy.inputs.num_threads == 1
 
 
-def test_eddy_on_metal_keeps_its_threads(monkeypatch, tmp_path):
+def test_eddy_on_metal(monkeypatch, tmp_path):
     fake_metal_mac(monkeypatch, tmp_path)
     eddy = CustomEddy()
     eddy.inputs.use_cuda = True
     eddy.inputs.num_threads = 4
     assert eddy._cmd == "eddy_metal"
-    assert eddy.inputs.num_threads == 4
-    assert eddy.inputs.environ["OMP_NUM_THREADS"] == "4"
+    assert eddy.inputs.num_threads == 1
 
 
 def test_eddy_without_gpu_runs_on_the_cpu_next_to_the_metal_tools(

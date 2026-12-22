@@ -192,9 +192,7 @@ def dti_preproc_workflow(
         if test_run:
             # FSL default is 5; cut to the minimum for prerelease speed.
             eddy.inputs.niter = 1
-        # eddy_metal also runs CPU stages on several threads and by itself would
-        # take every core, so it gets the CPU limit just like the CPU eddy.
-        if not is_cuda or ResourceManager.is_metal():
+        if not is_cuda:
             eddy_cpu = max_cpu
             eddy.inputs.num_threads = max_cpu
             eddy.inputs.environ = {
@@ -207,6 +205,11 @@ def dti_preproc_workflow(
 
             apply_patches()
             eddy.inputs.args = "--nthr=%d" % eddy_cpu
+        elif ResourceManager.is_metal():
+            # eddy_metal also runs CPU stages and by itself takes every core.
+            # One thread, as the CUDA eddy: Nipype wants a GPU slot for each
+            # thread of a GPU node and aborts the workflow without enough.
+            eddy.inputs.args = "--nthr=1"
 
         workflow.connect(reorient, "out_file", eddy, "in_file")
         workflow.connect(conversion, "bvals", eddy, "in_bval")

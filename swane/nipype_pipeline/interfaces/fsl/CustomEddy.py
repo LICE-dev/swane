@@ -29,14 +29,13 @@ class CustomEddy(Eddy):
             # the CPU with the single thread set above.
             self._cmd = "eddy_cuda" if which("eddy_cuda") else "eddy"
         elif self.inputs.use_cuda and ResourceManager.is_metal():
-            # fsl-metal's eddy also runs CPU stages on several threads: keep
-            # num_threads (the workflow passes it as --nthr too).
+            self.inputs.num_threads = 1
             self._cmd = "eddy_metal"
         else:
             self._cmd = "eddy_openmp"
 
     def _num_threads_update(self):
-        if self.inputs.use_cuda and not ResourceManager.is_metal():
+        if self.inputs.use_cuda:
             self.inputs.num_threads = 1
         super()._num_threads_update()
 

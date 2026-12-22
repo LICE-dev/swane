@@ -17,9 +17,14 @@ this per-builder snapshot; ``dti_preproc_workflow`` no longer reads ``$FSLDIR``
 MNI templates at construction time.
 """
 
+from multiprocessing import Queue
+
 import pytest
 
 from swane.config.config_enums import DeskullEngine, GlobalPrefCategoryList
+from swane.nipype_pipeline.engine.MonitoredMultiProcPlugin import (
+    MonitoredMultiProcPlugin,
+)
 from swane.utils.DataInputList import DataInputList
 from swane.utils.ResourceManager import ResourceManager
 from swane.tests.nipype_pipeline.matrix.conftest import import_workflow_or_skip
@@ -114,10 +119,13 @@ def test_dti_matrix(
     )
 
 
-def test_dti_metal_commands_and_cores(
+def test_dti_metal_nodes_fit_one_gpu_slot(
     subject_config, global_config, make_input_dir, monkeypatch
 ):
-    """The Metal eddy has the cores of the subject, bedpostx runs one process."""
+    """Nipype wants a GPU slot for each thread of a GPU node and aborts the whole
+    workflow when a node exceeds max_subj_gpu (1 by default): the Metal nodes
+    have one thread, and eddy_metal is told so (by itself it takes every core).
+    """
     _pin_gpu(monkeypatch, "new_eddy_metal")
     section = subject_config[DataInputList.DTI]
     section["cuda"] = "true"
@@ -133,13 +141,26 @@ def test_dti_metal_commands_and_cores(
 
     eddy = wf.get_node("dti_eddy")
     assert eddy.interface._cmd == "eddy_metal"
-    assert eddy.inputs.args == "--nthr=4"
-    assert eddy.n_procs == 4
+    assert eddy.inputs.args == "--nthr=1"
+    assert eddy.n_procs == 1
     assert eddy.is_gpu_node()
     bedpostx = wf.get_node("dti_bedpostx")
     assert bedpostx.interface._cmd == "bedpostx_metal"
     assert bedpostx.n_procs == 1
     assert bedpostx.is_gpu_node()
+
+    plugin = MonitoredMultiProcPlugin(
+        plugin_args={
+            "n_procs": MAX_CPU,
+            "memory_gb": 16,
+            "n_gpu_procs": 1,
+            "queue": Queue(),
+        }
+    )
+    try:
+        plugin._prerun_check(wf._graph)  # must not raise
+    finally:
+        plugin.pool.shutdown(wait=False, cancel_futures=True)
 
 
 def test_dti_matrix_test_run(
