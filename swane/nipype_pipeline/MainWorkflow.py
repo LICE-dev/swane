@@ -195,7 +195,8 @@ class MainWorkflow(CustomWorkflow):
         if self.max_gpu < 0:
             from nipype.utils.gpu_count import gpu_count
 
-            self.max_gpu = gpu_count()
+            # The GPU of an Apple Silicon Mac is not among the NVIDIA ones
+            self.max_gpu = 1 if ResourceManager.is_metal() else gpu_count()
 
         # RAM management
         self.memory_gb = self.global_config.getfloat_safe(
@@ -203,9 +204,10 @@ class MainWorkflow(CustomWorkflow):
         )
 
         try:
-            # propagate global cuda setting in workflow setting
+            # propagate global GPU setting in workflow setting: "cuda" means GPU,
+            # with CUDA or with fsl-metal (see ResourceManager.is_metal)
             self.subject_config[DIL.DTI]["cuda"] = str(
-                ResourceManager.is_cuda()
+                ResourceManager.is_gpu_usable()
                 and self.global_config.getboolean_safe(
                     GlobalPrefCategoryList.PERFORMANCE, "cuda"
                 )

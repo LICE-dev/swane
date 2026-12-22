@@ -119,7 +119,7 @@ def tractography_workflow(
 
     is_cuda = config.getboolean_safe("cuda")
     if is_cuda:
-        # if cuda is enabled only 1 process is launched
+        # if the GPU is enabled only 1 process is launched
         track_threads = 1
     else:
         track_threads = config.getint_safe("track_procs")

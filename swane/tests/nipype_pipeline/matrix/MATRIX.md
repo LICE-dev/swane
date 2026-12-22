@@ -1,6 +1,6 @@
 # SWANe workflow settings matrix
 
-Overview of 89 construction scenarios across 16 workflow families. Each row is one setting combination; follow the *snapshot* link for the full graph (nodes, commands, flags, wiring).
+Overview of 90 construction scenarios across 16 workflow families. Each row is one setting combination; follow the *snapshot* link for the full graph (nodes, commands, flags, wiring).
 
 > Generated from the golden snapshots by `python3 swane/tests/nipype_pipeline/matrix/generate_report.py` — do not edit by hand. Regenerate after refreshing the snapshots (`SWANE_SNAPSHOT_UPDATE=1 pytest .../matrix`).
 
@@ -35,6 +35,7 @@ Overview of 89 construction scenarios across 16 workflow families. Each row is o
 |----------|----------|-------------|----------|-----|
 | [new_eddy_cpu](snapshots/dti_preproc/new_eddy_cpu.txt) | cuda=false; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=false; synth_morph=False; tractography=false | 12 / 21 | `convert_xfm`, `dcm2niix`, `dtifit`, `eddy_openmp`, `flirt` | `use_cuda=False` |
 | [new_eddy_cuda](snapshots/dti_preproc/new_eddy_cuda.txt) | cuda=true; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=false; synth_morph=False; tractography=false | 12 / 21 | `convert_xfm`, `dcm2niix`, `dtifit`, `eddy`, `flirt` | `use_cuda=True` |
+| [new_eddy_metal](snapshots/dti_preproc/new_eddy_metal.txt) | cuda=true; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=false; synth_morph=False; tractography=true | 13 / 25 | `bedpostx_metal`, `convert_xfm`, `dcm2niix`, `dtifit`, `eddy_metal`, `flirt` | `use_cuda=True`, `use_gpu=True` |
 | [new_eddy_tractography](snapshots/dti_preproc/new_eddy_tractography.txt) | cuda=false; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=false; synth_morph=False; tractography=true | 13 / 25 | `bedpostx`, `convert_xfm`, `dcm2niix`, `dtifit`, `eddy_openmp`, `flirt` | `use_cuda=False`, `use_gpu=False` |
 | [old_eddy_correct](snapshots/dti_preproc/old_eddy_correct.txt) | cuda=false; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=true; synth_morph=False; tractography=false | 11 / 18 | `convert_xfm`, `dcm2niix`, `dtifit`, `eddy_correct`, `flirt` | — |
 | [test_run](snapshots/dti_preproc/test_run.txt) | cuda=false; deskull_engine=ANTSPYNET; max_cpu=4; old_eddy_correct=false; synth_morph=False; test_run=True; tractography=true | 13 / 25 | `bedpostx`, `convert_xfm`, `dcm2niix`, `dtifit`, `eddy_openmp`, `flirt` | `use_cuda=False`, `use_gpu=False` |

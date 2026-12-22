@@ -1,7 +1,6 @@
 from nipype.interfaces.fsl import (
     EddyCorrect,
     DTIFit,
-    BEDPOSTX5,
 )
 from swane.nipype_pipeline.interfaces.volumes.ExtractVolumes import ExtractVolumes
 from nipype.pipeline.engine import Node
@@ -10,6 +9,7 @@ from swane.nipype_pipeline.engine.CustomWorkflow import CustomWorkflow
 from swane.nipype_pipeline.interfaces.dcm2nii.CustomDcm2niix import CustomDcm2niix
 from swane.nipype_pipeline.interfaces.geometry.ForceOrient import ForceOrient
 from swane.nipype_pipeline.interfaces.dti.GenEddyFiles import GenEddyFiles
+from swane.nipype_pipeline.interfaces.fsl.CustomBEDPOSTX5 import CustomBEDPOSTX5
 from swane.nipype_pipeline.interfaces.fsl.CustomEddy import CustomEddy
 from swane.nipype_pipeline.interfaces.dti.AffineToFSL import AffineToFSL
 from swane.nipype_pipeline.interfaces.utils import (
@@ -19,6 +19,7 @@ from swane.nipype_pipeline.interfaces.utils import (
     resolve_registration_engine,
     resolve_deskull_engine,
 )
+from swane.utils.ResourceManager import ResourceManager
 from configparser import SectionProxy
 from nipype.interfaces.utility import IdentityInterface
 
@@ -125,6 +126,7 @@ def dti_preproc_workflow(
         name="outputnode",
     )
 
+    # GPU enabled, with CUDA or with fsl-metal
     is_cuda = config.getboolean_safe("cuda")
 
     # NODE 1: Conversion dicom -> nifti
@@ -190,7 +192,9 @@ def dti_preproc_workflow(
         if test_run:
             # FSL default is 5; cut to the minimum for prerelease speed.
             eddy.inputs.niter = 1
-        if not is_cuda:
+        # eddy_metal also runs CPU stages on several threads and by itself would
+        # take every core, so it gets the CPU limit just like the CPU eddy.
+        if not is_cuda or ResourceManager.is_metal():
             eddy_cpu = max_cpu
             eddy.inputs.num_threads = max_cpu
             eddy.inputs.environ = {
@@ -283,7 +287,7 @@ def dti_preproc_workflow(
     if is_tractography:
 
         # NODE 8: Bayesian estimation of diffusion parameters
-        bedpostx = Node(BEDPOSTX5(), name="dti_bedpostx")
+        bedpostx = Node(CustomBEDPOSTX5(), name="dti_bedpostx")
         bedpostx.inputs.rician = True
         if test_run:
             # Cut the MCMC cost, dominated by burn_in + n_jumps * sample_every
@@ -306,7 +310,7 @@ def dti_preproc_workflow(
             bedpostx.inputs.burn_in = 1000
         bedpostx.inputs.use_gpu = is_cuda
         if not is_cuda:
-            # if cuda is enabled only 1 process is launched
+            # if the GPU is enabled only 1 process is launched
             bedpostx.inputs.environ = {"FSLSUB_PARALLEL": str(max_cpu)}
             bedpostx.n_procs = max_cpu
 
