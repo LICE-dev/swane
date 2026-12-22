@@ -213,7 +213,9 @@ channel (`.github/actions/install-fsl`) and so run the FSL passes too.
 oldest FSL release ≥ `DependencyManager.MIN_FSL_VERSION` published for the
 runner platform, and that release is written to `$FSLDIR/etc/fslversion`: the
 CI exercises the minimum SWANe claims to support, and follows it when it is
-raised.
+raised. On macOS the `dti_tractography_gpu` job also installs the FSL Metal tools
+(`.github/actions/install-fsl-metal`) and runs `dti_tractography` too, on the
+CPU, for the CPU/GPU comparison (`plan.ci_jobs`); every other job has no GPU.
 
 ### Commands
 

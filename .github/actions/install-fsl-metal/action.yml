@@ -1,0 +1,18 @@
+name: Install the FSL Metal tools
+description: >-
+  Add the fsl-metal GPU tools to $FSLDIR on an Apple Silicon runner, with the
+  installer's own function (pinned release, SHA-256 and signature checked), and
+  fail unless SWANe detects them. Run it after install-fsl. fsl-metal is under
+  the FSL licence (non-commercial use); it is downloaded on the runner and
+  never copied into the repository.
+
+runs:
+  using: composite
+  steps:
+    - name: Install fsl-metal
+      shell: bash
+      run: |
+        # A shell of its own: sourcing the installer sets its strict options.
+        bash -c '. installer/install_swane.sh; fsl_metal_install "$FSLDIR" || { echo "::error::$FSL_METAL_FAILURE"; exit 1; }'
+        # Fail here rather than let the sweep silently drop the GPU pass.
+        python -c "from swane.utils.ResourceManager import ResourceManager as R; assert R.is_metal(), 'FSL Metal tools not detected'"

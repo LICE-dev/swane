@@ -1273,6 +1273,20 @@ def passes_needing(capability: str) -> list:
     ]
 
 
+def ci_jobs(names) -> dict:
+    """The CI jobs for the passes ``names``: job name -> passes it runs.
+
+    One job for each pass, but the CPU/GPU comparison (``__main__``) needs both
+    tractography passes in one run: the GPU job runs the CPU one too, which
+    then has no job of its own.
+    """
+    jobs = {name: name for name in names}
+    if "dti_tractography_gpu" in jobs:
+        jobs.pop("dti_tractography", None)
+        jobs["dti_tractography_gpu"] = "dti_tractography dti_tractography_gpu"
+    return jobs
+
+
 # --------------------------------------------------------------------------- #
 # Effective values: what the resolved engines actually read
 # --------------------------------------------------------------------------- #
