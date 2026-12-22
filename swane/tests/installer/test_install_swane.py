@@ -5055,7 +5055,9 @@ def test_parse_args_fsl_metal_options(sh, option):
         env={"OPT": option},
     )
     assert result.returncode == 0, result.stderr
-    values = dict(zip(("FSL_METAL", "NO_FSL_METAL", "REMOVE_FSL_METAL"), result.stdout.split("|")))
+    values = dict(
+        zip(("FSL_METAL", "NO_FSL_METAL", "REMOVE_FSL_METAL"), result.stdout.split("|"))
+    )
     for name, value in values.items():
         assert value == ("1" if name == FSL_METAL_OPTIONS[option] else "0"), name
 
@@ -5478,7 +5480,9 @@ def test_fsl_metal_stage_replaces_fsl_xfibres_gpu(sh):
     # FSL's own wrapper already runs $FSLDIR/bin/xfibres_gpu: not ours to write.
     assert "file=share/fsl/bin/xfibres_gpu" not in manifest
     assert not (stage / "share" / "fsl" / "bin" / "xfibres_gpu").exists()
-    assert not any(l.startswith("replaced=") and l != "replaced=bin/xfibres_gpu" for l in manifest)
+    assert not any(
+        l.startswith("replaced=") and l != "replaced=bin/xfibres_gpu" for l in manifest
+    )
 
 
 def test_fsl_metal_copy_renames_fsl_xfibres_gpu(sh):
@@ -5557,7 +5561,11 @@ def test_fsl_metal_remove_after_an_fsl_update_keeps_fsl_file(sh):
     assert _copy(sh, fsl, _stage(sh, fsl)).returncode == 0
     _fsl_update_rewrites_xfibres(fsl)
     assert sh("fsl_metal_remove", fsl).returncode == 0
-    assert (fsl / "bin" / "xfibres_gpu").read_text().endswith("echo newer classic xfibres_gpu\n")
+    assert (
+        (fsl / "bin" / "xfibres_gpu")
+        .read_text()
+        .endswith("echo newer classic xfibres_gpu\n")
+    )
     assert not (fsl / "bin" / "xfibres_gpu_orig").exists()
     assert not (fsl / "bin" / "eddy_metal").exists()
     assert not (fsl / "etc" / "swane-fsl-metal").exists()
@@ -5578,15 +5586,20 @@ def test_fsl_metal_step_reinstalls_after_an_fsl_update(sh, stub):
     fsl, _ = _fsl_with_own_xfibres(sh.tmp / "fsl")
     make_executable(fsl / "bin" / "imtest", "echo 1")
     _stub_fsl_metal_pkg(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})) == "installed|1.0.20260423"
+    assert (
+        _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"}))
+        == "installed|1.0.20260423"
+    )
     _fsl_update_rewrites_xfibres(fsl)
     result = _metal_step(sh, stub, fsl)
     assert result.returncode == 0, result.stderr
     assert _state(result) == "installed|1.0.20260423"
     assert (fsl / "bin" / "xfibres_gpu").read_text().endswith("echo xfibres_gpu\n")
     # FSL's newer file is the one kept aside now.
-    assert (fsl / "bin" / "xfibres_gpu_orig").read_text().endswith(
-        "echo newer classic xfibres_gpu\n"
+    assert (
+        (fsl / "bin" / "xfibres_gpu_orig")
+        .read_text()
+        .endswith("echo newer classic xfibres_gpu\n")
     )
 
 
@@ -5834,7 +5847,7 @@ def test_run_with_timeout_stops_the_command_when_interrupted(sh, signal_name):
     fsl_metal_check calls it."""
     pid_file = sh.tmp / "probe.pid"
     snippet = (
-        'out=$(run_with_timeout 600 bash -c \'echo $$ > "$PIDF"; exec sleep 600\'); '
+        "out=$(run_with_timeout 600 bash -c 'echo $$ > \"$PIDF\"; exec sleep 600'); "
         "echo finished"
     )
     proc = subprocess.Popen(
@@ -5897,7 +5910,11 @@ def _ready_fsl(sh, stub, bodies=None):
 
 @pytest.mark.parametrize(
     "system, machine, version",
-    [("Linux", "x86_64", "15.1"), ("Darwin", "x86_64", "15.1"), ("Darwin", "arm64", "13.6")],
+    [
+        ("Linux", "x86_64", "15.1"),
+        ("Darwin", "x86_64", "15.1"),
+        ("Darwin", "arm64", "13.6"),
+    ],
 )
 def test_fsl_metal_step_no_line_off_apple_silicon(sh, stub, system, machine, version):
     fsl = _ready_fsl(sh, stub)
@@ -5933,7 +5950,8 @@ def test_fsl_metal_step_off_apple_silicon_says_an_option_is_ignored(
     assert result.returncode == 0, result.stderr
     assert result.stdout == "[]"
     assert (
-        "%s ignored: the FSL Metal tools need macOS 14.0 or later on Apple Silicon" % option
+        "%s ignored: the FSL Metal tools need macOS 14.0 or later on Apple Silicon"
+        % option
     ) in result.stderr
     assert stub.calls("curl") == []
 
@@ -5983,7 +6001,9 @@ def test_fsl_metal_step_flag_installs(sh, stub):
     assert list(sh.tmpdir.glob("swane-fsl-metal.*")) == [], "work dir removed"
 
 
-@pytest.mark.parametrize("answer, state", [("yes", "installed|1.0.20260423"), ("no", "skipped|-")])
+@pytest.mark.parametrize(
+    "answer, state", [("yes", "installed|1.0.20260423"), ("no", "skipped|-")]
+)
 def test_fsl_metal_step_prompt(sh, stub, answer, state):
     fsl = _ready_fsl(sh, stub)
     result = _metal_step(sh, stub, fsl, tty=answer + "\n")
@@ -6004,7 +6024,9 @@ def test_fsl_metal_step_no_tty_dies_with_hint(sh, stub):
 
 def test_fsl_metal_step_rerun_existing(sh, stub):
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     result = _metal_step(sh, stub, fsl)
     assert result.returncode == 0, result.stderr
     assert _state(result) == "existing|1.0.20260423"
@@ -6013,7 +6035,9 @@ def test_fsl_metal_step_rerun_existing(sh, stub):
 
 def test_fsl_metal_step_reinstalls_stale(sh, stub):
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     manifest = fsl / "etc" / "swane-fsl-metal"
     manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
     result = _metal_step(sh, stub, fsl)
@@ -6025,7 +6049,9 @@ def test_fsl_metal_step_reinstalls_stale(sh, stub):
 def test_fsl_metal_step_reinstalls_when_the_check_fails(sh, stub):
     """An FSL update (or a deleted file) breaks the tools: reinstalled."""
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     (fsl / "bin" / "eddy_metal").unlink()
     result = _metal_step(sh, stub, fsl)
     assert _state(result) == "installed|1.0.20260423"
@@ -6036,7 +6062,9 @@ def test_fsl_metal_step_reinstall_keeps_the_old_tools_if_the_download_fails(sh, 
     """The old version is removed only once the new one is downloaded and
     verified: a failed download leaves the installed tools as they were."""
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     manifest = fsl / "etc" / "swane-fsl-metal"
     manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
     before = _tree(fsl)
@@ -6053,7 +6081,9 @@ def test_fsl_metal_step_check_failure_rolls_back(sh, stub):
     fsl = _ready_fsl(
         sh,
         stub,
-        bodies={"eddy_metal": "echo 'dyld: Library not loaded: @rpath/libx.so'; exit 134"},
+        bodies={
+            "eddy_metal": "echo 'dyld: Library not loaded: @rpath/libx.so'; exit 134"
+        },
     )
     before = _tree(fsl)
     result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
@@ -6133,7 +6163,9 @@ def test_fsl_metal_step_read_only_fsl_without_sudo(sh, stub, asked):
 @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory modes")
 def test_fsl_metal_step_stale_in_read_only_fsl_without_sudo_warns(sh, stub):
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     manifest = fsl / "etc" / "swane-fsl-metal"
     manifest.write_text(manifest.read_text().replace("1.0.20260423", "1.0.20260309"))
     before = _tree(fsl)
@@ -6153,7 +6185,9 @@ def test_fsl_metal_step_stale_in_read_only_fsl_without_sudo_warns(sh, stub):
 def test_fsl_metal_step_remove(sh, stub):
     fsl = _ready_fsl(sh, stub)
     before = _tree(fsl)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     result = _metal_step(sh, stub, fsl, env={"REMOVE_FSL_METAL": "1"})
     assert result.returncode == 0, result.stderr
     assert _state(result) == "removed|1.0.20260423"
@@ -6169,7 +6203,9 @@ def test_fsl_metal_step_remove_nothing_installed(sh, stub):
 
 def test_fsl_metal_step_no_fsl_metal_keeps_existing(sh, stub):
     fsl = _ready_fsl(sh, stub)
-    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith("installed")
+    assert _state(_metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})).startswith(
+        "installed"
+    )
     result = _metal_step(sh, stub, fsl, env={"NO_FSL_METAL": "1"})
     assert _state(result) == "skipped|-"
     assert (fsl / "bin" / "eddy_metal").is_file()
@@ -6178,7 +6214,11 @@ def test_fsl_metal_step_no_fsl_metal_keeps_existing(sh, stub):
 @pytest.mark.parametrize(
     "state, version, line",
     [
-        ("installed", "1.0.20260423", "SWANe installer: FSL-Metal 1.0.20260423 installed"),
+        (
+            "installed",
+            "1.0.20260423",
+            "SWANe installer: FSL-Metal 1.0.20260423 installed",
+        ),
         ("existing-upstream", "-", "SWANe installer: FSL-Metal - existing-upstream"),
         ("", "", None),
     ],
@@ -6191,7 +6231,9 @@ def test_print_summary_fsl_metal_line(sh, state, version, line):
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
-    fsl_index = [i for i, l in enumerate(lines) if l.startswith("SWANe installer: FSL ")]
+    fsl_index = [
+        i for i, l in enumerate(lines) if l.startswith("SWANe installer: FSL ")
+    ]
     assert len(fsl_index) == 1
     if line is None:
         assert not any("FSL-Metal" in l for l in lines)
@@ -6207,7 +6249,10 @@ def test_main_on_macos_arm64_installs_fsl_metal(sh, stub):
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
     assert "SWANe installer: FSL-Metal 1.0.20260423 installed" in lines
-    assert len([l for l in lines if re.match(r"^SWANe installer: FSL .* installed$", l)]) == 1
+    assert (
+        len([l for l in lines if re.match(r"^SWANe installer: FSL .* installed$", l)])
+        == 1
+    )
     assert (world.fsl_prefix / "bin" / "eddy_metal").is_file()
     assert not any(l.startswith("WARNING: ") for l in lines)
 
@@ -6223,7 +6268,6 @@ def test_fsl_metal_check_missing_file(sh, missing):
     result = sh("fsl_metal_check", fsl)
     assert result.returncode == 1
     assert missing in result.stdout
-
 
 
 def test_fsl_metal_step_no_fsl_skips(sh, stub):
@@ -6267,7 +6311,8 @@ def test_fsl_metal_step_rollback_failure_is_reported(sh, stub):
     real_rm = str(sh.tools / "rm")
     stub(
         "rm",
-        'case "$*" in *"/fsl/bin/"*) exit 1 ;; esac\nexec %s "$@"' % bash_quote(real_rm),
+        'case "$*" in *"/fsl/bin/"*) exit 1 ;; esac\nexec %s "$@"'
+        % bash_quote(real_rm),
     )
     result = _metal_step(sh, stub, fsl, env={"FSL_METAL": "1"})
     assert result.returncode == 0, result.stderr
