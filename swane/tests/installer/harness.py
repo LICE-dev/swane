@@ -64,6 +64,7 @@ BASIC_TOOLS = (
     "true",
     "false",
     "expr",
+    "sleep",
 )
 #: Tools whose absence makes the harness meaningless.
 REQUIRED_TOOLS = (

@@ -201,8 +201,12 @@ class TestToolChecksMocked:
         monkeypatch.setattr(dm, "_read_fsl_version", lambda: None)
         assert DependencyManager.check_fsl().state == DependenceStatus.MISSING
 
-        monkeypatch.setattr(dm, "_read_fsl_version", lambda: "6.0.7.8")
+        monkeypatch.setattr(dm, "_read_fsl_version", lambda: "6.0.7.18")
         assert DependencyManager.check_fsl().state == DependenceStatus.DETECTED
+
+        # fsl-metal's pinned build needs the fsl-utils of FSL 6.0.7.18
+        monkeypatch.setattr(dm, "_read_fsl_version", lambda: "6.0.7.17")
+        assert DependencyManager.check_fsl().state == DependenceStatus.WARNING
 
         # eddy gained --nthr (which SWANe passes) in FSL 6.0.7.8
         monkeypatch.setattr(dm, "_read_fsl_version", lambda: "6.0.7.7")

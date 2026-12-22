@@ -170,6 +170,10 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       LOGIN_SHELL: ${{ matrix.login_shell }}
       EXPECT_CONDA_TENSORFLOW: ${{ matrix.os == 'macos-15-intel' }}
+      # macOS arm64 (macos-latest): the first run also installs the FSL Metal
+      # tools (--fsl-metal; --yes alone never does), the second run must
+      # find them; elsewhere the summary must have no FSL-Metal line.
+      FSL_METAL_LEG: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v7
       # Job variables for every later step: the login shell (SHELL=/bin/zsh
@@ -338,12 +342,26 @@ jobs:
           if [ "$CONDA_MODE" = fresh ]; then
             unset CONDA_EXE
           fi
+          metal_args=()
+          if [ "$FSL_METAL_LEG" = true ]; then
+            metal_args=(--fsl-metal)
+          fi
           /bin/bash installer/install_swane.sh --yes --accept-fsl-license \
-            --swane-spec "$GITHUB_WORKSPACE" ${INSTALL_DIR:+--install-dir "$INSTALL_DIR"} | tee "$SUMMARY_1"
+            --swane-spec "$GITHUB_WORKSPACE" ${INSTALL_DIR:+--install-dir "$INSTALL_DIR"} \
+            ${metal_args[@]+"${metal_args[@]}"} | tee "$SUMMARY_1"
           grep -qxF "SWANe installer: conda $EXPECTED_CONDA_ROOT" "$SUMMARY_1" ||
             { echo "::error::Expected the conda in $EXPECTED_CONDA_ROOT"; exit 1; }
           grep -qE '^SWANe installer: FSL .* installed$' "$SUMMARY_1" ||
             { echo "::error::Expected FSL to be installed on a runner without FSL"; exit 1; }
+          # shellcheck disable=SC2016 # expanded by the inner bash
+          metal_version="$(bash -c '. installer/install_swane.sh && printf "%s" "$FSL_METAL_VERSION"')"
+          if [ "$FSL_METAL_LEG" = true ]; then
+            grep -qxF "SWANe installer: FSL-Metal $metal_version installed" "$SUMMARY_1" ||
+              { echo "::error::Expected the FSL Metal tools $metal_version to be installed"; exit 1; }
+          elif grep -q '^SWANe installer: FSL-Metal ' "$SUMMARY_1"; then
+            echo "::error::An FSL-Metal summary line on a platform fsl-metal does not support"
+            exit 1
+          fi
           # --install-dir: both environments in that directory, none in conda's.
           if [ -n "${INSTALL_DIR:-}" ]; then
             grep -qxF "SWANe installer: env $INSTALL_DIR/swane-env" "$SUMMARY_1" ||
@@ -402,6 +420,9 @@ jobs:
         shell: bash
         timeout-minutes: 20
         run: |
+          if [ "$FSL_METAL_LEG" = true ]; then
+            export EXPECT_FSL_METAL=installed
+          fi
           bash -l .github/scripts/check_installed_env.sh "$SUMMARY_1"
           if [ "$SHELL_NAME" = zsh ]; then
             CHECK_SHELL=zsh zsh -l .github/scripts/check_installed_env.sh "$SUMMARY_1"
@@ -507,6 +528,17 @@ jobs:
           fi
           grep -qE '^SWANe installer: FSL .* existing$' "$SUMMARY_2" ||
             { echo "::error::Expected the second run to reuse the FSL of the first one"; exit 1; }
+          if [ "$FSL_METAL_LEG" = true ]; then
+            grep -qE '^SWANe installer: FSL-Metal [0-9.]+ existing$' "$SUMMARY_2" ||
+              { echo "::error::Expected the second run to find the FSL Metal tools of the first one"; exit 1; }
+            if grep -qF -- '==> Downloading https://github.com/neurolabusc/fsl-metal' "$rerun_log"; then
+              echo "::error::The second run downloaded fsl-metal again"
+              exit 1
+            fi
+          elif grep -q '^SWANe installer: FSL-Metal ' "$SUMMARY_2"; then
+            echo "::error::An FSL-Metal summary line on a platform fsl-metal does not support"
+            exit 1
+          fi
           if [ -n "${INSTALL_DIR:-}" ]; then
             for name in swane-env swane-fsl; do
               if [ -e "$EXPECTED_CONDA_ROOT/envs/$name" ]; then
@@ -549,6 +581,9 @@ jobs:
         shell: bash
         timeout-minutes: 20
         run: |
+          if [ "$FSL_METAL_LEG" = true ]; then
+            export EXPECT_FSL_METAL=existing
+          fi
           bash -l .github/scripts/check_installed_env.sh "$SUMMARY_2"
           if [ "$SHELL_NAME" = zsh ]; then
             CHECK_SHELL=zsh zsh -l .github/scripts/check_installed_env.sh "$SUMMARY_2"
@@ -564,9 +599,18 @@ jobs:
       #      keeps the installer's swane-fsl;
       #   C: the same FSL after createFSLWrapper (run as a black box, as the
       #      installer runs it, on that share/fsl/bin) -> reused as it is.
+      # macOS arm64 only (the first run installed the FSL Metal tools in
+      # swane-fsl): after phase A's FSL update they must still be there;
+      #   D: the custom FSL made root-owned, as a user FSL installed with sudo
+      #      -> --fsl-metal adds the tools through sudo: only the manifest's
+      #      files are new, each FSL file it replaces (FSL's own xfibres_gpu)
+      #      is kept byte-identical as NAME_orig, every other file is
+      #      byte-identical, all root-owned;
+      #   E: --remove-fsl-metal -> the custom FSL is back to its phase D
+      #      state, file by file.
       # Every run must end without a summary warning, and the environment
       # check runs after each one. Portable to macOS (BSD sed/grep, bash 3.2).
-      - name: FSL update paths (phases A, B, C)
+      - name: FSL update paths (phases A, B, C; D, E on macOS arm64)
         if: ${{ matrix.scenario == 'update' }}
         shell: bash
         timeout-minutes: 80
@@ -588,11 +632,16 @@ jobs:
             # shellcheck disable=SC2016 # expanded by the inner bash
             bash -c '. installer/install_swane.sh && hook_written_fsldir "$1"' _ "$env_prefix"
           }
-          # run_installer PHASE [FSLDIR]: run the installer (FSLDIR exported
-          # only when given), log live and saved; it must succeed, keep the
+          # run_installer PHASE [FSLDIR [OPTION...]]: run the installer
+          # (FSLDIR exported only when not empty; the OPTIONs added to the
+          # command line), log live and saved; it must succeed, keep the
           # conda and swane-env of the first run, and warn about nothing.
           run_installer() {
             local phase="$1" fsldir="${2:-}" rc=0 summary log
+            local -a extra=()
+            if [ "$#" -gt 2 ]; then
+              extra=("${@:3}")
+            fi
             summary="$RUNNER_TEMP/installer-summary-$phase.txt"
             log="$RUNNER_TEMP/installer-log-$phase.txt"
             {
@@ -600,7 +649,8 @@ jobs:
                 export FSLDIR="$fsldir"
               fi
               /bin/bash installer/install_swane.sh --yes --accept-fsl-license \
-                --swane-spec "$GITHUB_WORKSPACE" 2>&1 >&3 3>&- | tee "$log" >&2 3>&-
+                --swane-spec "$GITHUB_WORKSPACE" ${extra[@]+"${extra[@]}"} \
+                2>&1 >&3 3>&- | tee "$log" >&2 3>&-
             } 3>&1 | tee "$summary" || rc=$?
             [ "$rc" = 0 ] || fail "Phase $phase: the installer failed (exit $rc)"
             grep -qxF "SWANe installer: conda $conda_root" "$summary" ||
@@ -649,6 +699,11 @@ jobs:
           grep -qF -- "in $swane_fsl (installed by this installer) lacks the FSL command wrappers" \
             "$RUNNER_TEMP/installer-log-A.txt" || fail "Phase A: the update was not due to the missing wrappers"
           wrappers_present "$swane_fsl" || fail "Phase A: the wrappers were not recreated in $swane_fsl"
+          if [ "$FSL_METAL_LEG" = true ]; then
+            grep -qE '^SWANe installer: FSL-Metal [0-9.]+ (existing|installed)$' \
+              "$RUNNER_TEMP/installer-summary-A.txt" ||
+              fail "Phase A: the FSL Metal tools did not survive the FSL update"
+          fi
           [ "$(hook_written)" = "$swane_fsl" ] || fail "Phase A: the hook's FSLDIR is not $swane_fsl"
           EXPECT_FSLDIR="$swane_fsl" bash -l .github/scripts/check_installed_env.sh \
             "$RUNNER_TEMP/installer-summary-A.txt"
@@ -730,6 +785,73 @@ jobs:
           [ "$(hook_written)" = "$custom" ] || fail "Phase C: the hook's FSLDIR is not $custom"
           EXPECT_FSLDIR="$custom" EXPECT_INSTALLER_FSL=false bash -l .github/scripts/check_installed_env.sh \
             "$RUNNER_TEMP/installer-summary-C.txt"
+          echo "::endgroup::"
+
+          if [ "$FSL_METAL_LEG" != true ]; then
+            exit 0
+          fi
+          # snapshot DIR: every file (SHA-256) and symlink (target) under DIR,
+          # one per line, sorted, paths relative to DIR.
+          snapshot() {
+            (
+              cd "$1" &&
+                find . -type f -exec shasum -a 256 {} + | sed 's/^\([0-9a-f]*\)  \.\//\1  /' &&
+                find . -type l | while IFS= read -r link; do
+                  printf 'link %s -> %s\n' "${link#./}" "$(readlink "$link")"
+                done
+            ) | LC_ALL=C sort
+          }
+          # shellcheck disable=SC2016 # expanded by the inner bash
+          metal_version="$(bash -c '. installer/install_swane.sh && printf "%s" "$FSL_METAL_VERSION"')"
+
+          echo "::group::Phase D: FSL Metal tools in a root-owned user FSL (sudo)"
+          sudo chown -R root:wheel "$custom"
+          [ ! -w "$custom/bin" ] || fail "$custom/bin is still writable by $(id -un)"
+          [ ! -e "$custom/etc/swane-fsl-metal" ] || fail "$custom already has an FSL Metal manifest"
+          snapshot "$custom" >"$RUNNER_TEMP/custom-before-D.txt"
+          run_installer D "$custom" --fsl-metal
+          grep -qxF "SWANe installer: FSL-Metal $metal_version installed" "$RUNNER_TEMP/installer-summary-D.txt" ||
+            fail "Phase D: expected the FSL Metal tools $metal_version installed in $custom"
+          grep -qF -- "==> Administrator rights (sudo) are needed to write into $custom" \
+            "$RUNNER_TEMP/installer-log-D.txt" || fail "Phase D: the installer did not go through sudo"
+          snapshot "$custom" >"$RUNNER_TEMP/custom-after-D.txt"
+          cat "$custom/etc/swane-fsl-metal"
+          replaced="$(sed -n 's/^replaced=//p' "$custom/etc/swane-fsl-metal" | LC_ALL=C sort)"
+          removed="$(LC_ALL=C comm -23 "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-D.txt" |
+            sed 's/^[0-9a-f]*  //' | LC_ALL=C sort)"
+          [ "$removed" = "$replaced" ] ||
+            fail "Phase D: files of $custom changed or disappeared: '$removed' (replaced: '$replaced')"
+          while IFS= read -r path; do
+            [ -n "$path" ] || continue
+            old="$(grep -E "^[0-9a-f]+  $path\$" "$RUNNER_TEMP/custom-before-D.txt" | sed 's/  .*//')"
+            new="$(grep -E "^[0-9a-f]+  ${path}_orig\$" "$RUNNER_TEMP/custom-after-D.txt" | sed 's/  .*//')"
+            [ -n "$old" ] && [ "$old" = "$new" ] ||
+              fail "Phase D: FSL's $path is not kept byte-identical as ${path}_orig"
+          done <<EOF
+          $replaced
+          EOF
+          added="$(LC_ALL=C comm -13 "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-D.txt" |
+            sed 's/^[0-9a-f]*  //' | LC_ALL=C sort)"
+          expected="$( (sed -n 's/^file=//p' "$custom/etc/swane-fsl-metal"; echo etc/swane-fsl-metal
+            sed -n 's/^replaced=\(.*\)/\1_orig/p' "$custom/etc/swane-fsl-metal") | LC_ALL=C sort)"
+          [ "$added" = "$expected" ] ||
+            fail "Phase D: the new files are not exactly the manifest's: added '$added', manifest '$expected'"
+          while IFS= read -r path; do
+            [ "$(stat -f %Su "$custom/$path")" = root ] || fail "Phase D: $custom/$path is not owned by root"
+          done <<EOF
+          $expected
+          EOF
+          EXPECT_FSLDIR="$custom" EXPECT_INSTALLER_FSL=false EXPECT_FSL_METAL=installed \
+            bash -l .github/scripts/check_installed_env.sh "$RUNNER_TEMP/installer-summary-D.txt"
+          echo "::endgroup::"
+
+          echo "::group::Phase E: --remove-fsl-metal"
+          run_installer E "$custom" --remove-fsl-metal
+          grep -qxF "SWANe installer: FSL-Metal $metal_version removed" "$RUNNER_TEMP/installer-summary-E.txt" ||
+            fail "Phase E: expected the FSL Metal tools removed from $custom"
+          snapshot "$custom" >"$RUNNER_TEMP/custom-after-E.txt"
+          cmp -s "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-E.txt" ||
+            fail "Phase E: $custom differs from before phase D: $(diff "$RUNNER_TEMP/custom-before-D.txt" "$RUNNER_TEMP/custom-after-E.txt" | head -n 20)"
           echo "::endgroup::"
 
   # Root without sudo, as in a Docker container: an ubuntu:24.04 image has

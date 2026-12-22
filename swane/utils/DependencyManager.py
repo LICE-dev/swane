@@ -250,7 +250,10 @@ class DependencyManager:
     """
 
     # 6.0.7.8 ships eddy 2401, the first to accept --nthr (CustomEddy passes it).
-    MIN_FSL_VERSION = "6.0.7.8"
+    # 6.0.7.18 ships fsl-utils 2412, the first whose libraries the pinned
+    # fsl-metal build (installer FSL_METAL_*) runs with: earlier releases lack
+    # Utilities::NoOfThreads. The installer installs this release.
+    MIN_FSL_VERSION = "6.0.7.18"
     # Kept in sync with the antspyx pin in setup.py.
     MIN_ANTSPYX_VERSION = "0.6.1"
     # Kept in sync with the antspynet pin in setup.py.
