@@ -504,6 +504,7 @@ equivalent_command_list = {
     "FeatureFrequency": "AromaClassification",
     "FeatureSpatial": "AromaClassification",
     "SynthMorphApply": "SynthMorphReg",
+    "CustomBEDPOSTX5": "BEDPOSTX5",
     "CustomEddy": "Eddy",
     "EddyCorrect": "Eddy",
     "AntsApplyTransforms": "AntsRegistration",
