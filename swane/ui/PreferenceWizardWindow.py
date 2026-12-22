@@ -90,7 +90,8 @@ class UserPreferences:
     max_subj : int
         Subject tab limit; each tab can use all the profile resources.
     gpu_capable : bool
-        Whether the current system appears to support GPU/CUDA acceleration.
+        Whether SWANe can use the GPU of this computer: CUDA, or the FSL Metal
+        tools on Apple Silicon (see ResourceManager.is_gpu_usable).
     use_gpu_acceleration : bool
         GPU acceleration preference (only meaningful if gpu_capable).
     engines : dict
@@ -143,7 +144,7 @@ class WizardPlan:
         max_subj_cpu set by the profile (see
         ConfigManager.get_resource_profile_values) and max_subj.
     cuda : bool
-        CUDA preference.
+        GPU acceleration preference (CUDA or FSL Metal).
     engines : dict
         Engine preference key -> selected enum member.
     engine_notes : dict
@@ -179,7 +180,7 @@ class PreferenceWizardWindow(QDialog):
     1) Welcome
     2) Computer share: how much RAM/CPU SWANe can use, split among the
        subjects analysed at the same time
-    3) Hardware acceleration selection (only if GPU/CUDA capable)
+    3) Hardware acceleration selection (only if the GPU is usable)
     4) Processing engines, restricted to the installed tools that fit the RAM
        of each subject
     5) FreeSurfer outputs selection (only if FreeSurfer is detected)
@@ -249,7 +250,7 @@ class PreferenceWizardWindow(QDialog):
         self.setLayout(root)
 
         # Capability detection
-        self.user_prefs.gpu_capable = ResourceManager.is_cuda()
+        self.user_prefs.gpu_capable = ResourceManager.is_gpu_usable()
         self.user_prefs.synth_capable = bool(
             self.dependency_manager.is_freesurfer_synth()
         )
@@ -299,8 +300,8 @@ class PreferenceWizardWindow(QDialog):
         """
         Builds and registers all wizard pages according to the current environment.
 
-        The Hardware Acceleration page is added only when the system is detected as
-        GPU/CUDA capable.
+        The Hardware Acceleration page is added only when SWANe can use the GPU
+        of this computer (CUDA or FSL Metal).
         The Freesurfer Outputs page is added only when FreeSurfer is detected.
 
         Returns
@@ -549,8 +550,8 @@ class PreferenceWizardWindow(QDialog):
         """
         Creates the Hardware Acceleration selection wizard page.
 
-        This page is only added to the wizard flow when the system is detected as
-        GPU/CUDA capable.
+        This page is only added to the wizard flow when SWANe can use the GPU of
+        this computer (CUDA or FSL Metal).
 
         Returns
         -------

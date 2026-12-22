@@ -13,6 +13,7 @@ if not QT_AVAILABLE:
 from swane.config.config_enums import GlobalPrefCategoryList, RegistrationEngine
 from swane.ui.PreferencesWindow import PreferencesWindow
 from swane.utils.DataInputList import DataInputList
+from swane.tests.helpers.fsl_metal_env import fake_metal_mac
 from swane.utils.ResourceManager import ResourceManager
 
 
@@ -92,7 +93,7 @@ class TestHideVsGrayOut:
     def test_resource_gated_entry_is_hidden(
         self, qtbot, global_config, dependency_manager, monkeypatch
     ):
-        monkeypatch.setattr(ResourceManager, "is_cuda", lambda: False)
+        monkeypatch.setattr(ResourceManager, "is_gpu_supported", lambda: False)
 
         window = PreferencesWindow(global_config, dependency_manager, False)
         qtbot.addWidget(window)
@@ -103,14 +104,28 @@ class TestHideVsGrayOut:
         assert entry.label.isHidden() is True
         assert entry.input_field.isHidden() is True
 
+    def test_gpu_can_be_enabled_on_apple_silicon_without_the_metal_tools(
+        self, qtbot, global_config, dependency_manager, monkeypatch, tmp_path
+    ):
+        fake_metal_mac(monkeypatch, tmp_path, tools=())
+
+        window = PreferencesWindow(global_config, dependency_manager, False)
+        qtbot.addWidget(window)
+
+        x = window.input_keys[GlobalPrefCategoryList.PERFORMANCE]["cuda"]
+        entry = window.inputs[x]
+        assert entry.label.isHidden() is False
+        assert entry.input_field.isEnabled() is True
+        assert "CUDA" not in entry.label.text()
+
     def test_same_window_requirement_is_grayed_not_hidden(
         self, qtbot, global_config, dependency_manager, monkeypatch
     ):
-        # CUDA available (so "cuda" itself is not hidden) but left unchecked
+        # GPU available (so "cuda" itself is not hidden) but left unchecked
         # (the default), so "max_subj_gpu" -- which requires cuda=True in the
         # very same PERFORMANCE tab -- fails its requirement and must stay
         # visible, just disabled: the user can still fix it from here.
-        monkeypatch.setattr(ResourceManager, "is_cuda", lambda: True)
+        monkeypatch.setattr(ResourceManager, "is_gpu_supported", lambda: True)
 
         window = PreferencesWindow(global_config, dependency_manager, False)
         qtbot.addWidget(window)

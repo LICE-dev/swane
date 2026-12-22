@@ -781,13 +781,16 @@ GLOBAL_PREFERENCES[category]["ram_gb"] = PreferenceEntry(
     decimals=2,
     section=True,
 )
+# The key keeps its original name (a persisted contract): it enables the GPU,
+# with CUDA or with the FSL Metal tools.
 GLOBAL_PREFERENCES[category]["cuda"] = PreferenceEntry(
     input_type=InputTypes.BOOLEAN,
-    label="Enable CUDA for GPUable commands",
-    tooltip="NVIDIA GPU-based computation",
+    label="Enable GPU acceleration",
+    tooltip="Runs the FSL diffusion tools on the GPU: NVIDIA CUDA, or Apple "
+    "Silicon with the FSL Metal tools (without them the CPU is used)",
     default="false",
-    resource="is_cuda",
-    resource_fail_tooltip="GPU does not support CUDA",
+    resource="is_gpu_supported",
+    resource_fail_tooltip="No NVIDIA or Apple Silicon GPU detected",
     section=True,
 )
 GLOBAL_PREFERENCES[category]["max_subj_gpu"] = PreferenceEntry(
@@ -797,7 +800,7 @@ GLOBAL_PREFERENCES[category]["max_subj_gpu"] = PreferenceEntry(
     default=1,
     range=[1, 5],
     pref_requirement={GlobalPrefCategoryList.PERFORMANCE: [("cuda", True)]},
-    pref_requirement_fail_tooltip="Requires CUDA",
+    pref_requirement_fail_tooltip="Requires GPU acceleration",
 )
 GLOBAL_PREFERENCES[category]["resource_monitor"] = PreferenceEntry(
     input_type=InputTypes.BOOLEAN,
