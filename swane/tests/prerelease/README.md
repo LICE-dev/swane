@@ -19,7 +19,7 @@ machine that runs the sweep, and cached between runs.
 
 | module | role |
 |---|---|
-| `capabilities.py` | probes the host: FSL, FreeSurfer (+Matlab, +Synth), Slicer, dcm2niix, CUDA, XTRACT protocols, MNI templates, and the RAM each Synth tool needs |
+| `capabilities.py` | probes the host: FSL, FreeSurfer (+Matlab, +Synth), Slicer, dcm2niix, GPU (CUDA or fsl-metal), XTRACT protocols, MNI templates, and the RAM each Synth tool needs |
 | `plan.py` | the configuration axes, and the passes that cover them |
 | `subject.py` | builds one SWANe subject per pass from the cached phantom |
 | `runner.py` | executes the passes sequentially, resumably |
@@ -213,7 +213,9 @@ channel (`.github/actions/install-fsl`) and so run the FSL passes too.
 oldest FSL release ≥ `DependencyManager.MIN_FSL_VERSION` published for the
 runner platform, and that release is written to `$FSLDIR/etc/fslversion`: the
 CI exercises the minimum SWANe claims to support, and follows it when it is
-raised.
+raised. On macOS the `dti_tractography_gpu` job also installs the FSL Metal tools
+(`.github/actions/install-fsl-metal`) and runs `dti_tractography` too, on the
+CPU, for the CPU/GPU comparison (`plan.ci_jobs`); every other job has no GPU.
 
 ### Commands
 

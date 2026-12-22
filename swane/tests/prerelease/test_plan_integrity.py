@@ -18,6 +18,7 @@ from swane.tests.prerelease.plan import (
     SHAPE,
     _PASS_REQUIREMENTS,
     build_plan,
+    ci_jobs,
     coverage,
     gate_capabilities,
     passes_needing,
@@ -170,6 +171,23 @@ def test_passes_needing_slicer_are_exactly_those_slicer_changes(all_capable):
     ]
     assert affected, "expected passes that need Slicer"
     assert passes_needing("slicer") == affected
+
+
+def test_ci_gpu_job_also_runs_its_cpu_counterpart():
+    """The CPU/GPU comparison needs both passes in one run: the GPU job runs
+    both, so the CPU pass has no job of its own."""
+    assert ci_jobs(["structural_fsl", "dti_tractography", "dti_tractography_gpu"]) == {
+        "structural_fsl": "structural_fsl",
+        "dti_tractography_gpu": "dti_tractography dti_tractography_gpu",
+    }
+    # asked for alone: still compared
+    assert ci_jobs(["dti_tractography_gpu"]) == {
+        "dti_tractography_gpu": "dti_tractography dti_tractography_gpu"
+    }
+
+
+def test_ci_cpu_tractography_keeps_its_job_without_a_gpu():
+    assert ci_jobs(["dti_tractography"]) == {"dti_tractography": "dti_tractography"}
 
 
 def test_registration_engine_axis_has_the_three_backends():

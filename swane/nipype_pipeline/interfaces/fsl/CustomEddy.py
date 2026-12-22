@@ -4,6 +4,8 @@ from nipype.interfaces.fsl.epi import Eddy
 from nipype.utils.gpu_count import gpu_count
 from shutil import which
 
+from swane.utils.ResourceManager import ResourceManager
+
 
 # -*- DISCLAIMER: this class extends a Nipype class (nipype.interfaces.epi.Eddy)  -*-
 class CustomEddy(Eddy):
@@ -26,6 +28,9 @@ class CustomEddy(Eddy):
             # with gpu_count() (e.g. a broken driver), eddy silently runs on
             # the CPU with the single thread set above.
             self._cmd = "eddy_cuda" if which("eddy_cuda") else "eddy"
+        elif self.inputs.use_cuda and ResourceManager.is_metal():
+            self.inputs.num_threads = 1
+            self._cmd = "eddy_metal"
         else:
             self._cmd = "eddy_openmp"
 

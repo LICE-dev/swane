@@ -1,8 +1,9 @@
 """Settings matrix for
 :func:`swane.nipype_pipeline.workflows.dti_preproc_workflow.dti_preproc_workflow`.
 
-Sweeps the eddy-correction backend and the **CUDA on/off** axis (the flagship
-GPU dimension: ``eddy.use_cuda`` / command choice / thread handling) and records
+Sweeps the eddy-correction backend and the **GPU on/off** axis (the flagship GPU
+dimension, with CUDA and with fsl-metal: ``eddy.use_cuda`` / command choice /
+thread handling) and records
 one golden graph snapshot per scenario under ``snapshots/dti_preproc/``.
 
 CPU thread counts are made deterministic by passing an explicit ``max_cpu``
@@ -16,10 +17,16 @@ this per-builder snapshot; ``dti_preproc_workflow`` no longer reads ``$FSLDIR``
 MNI templates at construction time.
 """
 
+from multiprocessing import Queue
+
 import pytest
 
 from swane.config.config_enums import DeskullEngine, GlobalPrefCategoryList
+from swane.nipype_pipeline.engine.MonitoredMultiProcPlugin import (
+    MonitoredMultiProcPlugin,
+)
 from swane.utils.DataInputList import DataInputList
+from swane.utils.ResourceManager import ResourceManager
 from swane.tests.nipype_pipeline.matrix.conftest import import_workflow_or_skip
 
 dti_preproc_workflow = import_workflow_or_skip(
@@ -35,7 +42,29 @@ SCENARIOS = {
     "new_eddy_cuda": (True, False, False),
     "old_eddy_correct": (False, True, False),
     "new_eddy_tractography": (False, False, True),
+    # Apple Silicon with the fsl-metal tools (see _pin_gpu).
+    "new_eddy_metal": (True, False, True),
 }
+
+
+def _pin_gpu(monkeypatch, scenario):
+    """
+    Makes the commands independent of the box: CustomEddy, CustomBEDPOSTX5 and
+    the thread settings of eddy depend on the GPU and tools found (eddy_openmp
+    on a GPU-less CI runner, eddy/eddy_cuda or eddy_metal elsewhere). Every
+    scenario sees an NVIDIA GPU and no eddy_cuda binary, but the Metal one,
+    which sees an Apple Silicon Mac with fsl-metal. The CPU scenarios never
+    consult the GPU.
+    """
+    is_metal = scenario == "new_eddy_metal"
+    eddy_module = "swane.nipype_pipeline.interfaces.fsl.CustomEddy"
+    monkeypatch.setattr(eddy_module + ".gpu_count", lambda: 0 if is_metal else 1)
+    monkeypatch.setattr(eddy_module + ".which", lambda name: None)
+    monkeypatch.setattr(ResourceManager, "is_metal", staticmethod(lambda: is_metal))
+    monkeypatch.setattr(
+        "swane.nipype_pipeline.interfaces.fsl.CustomBEDPOSTX5.bedpostx_command",
+        lambda: "bedpostx_metal",
+    )
 
 
 def _bool(value):
@@ -51,17 +80,7 @@ def test_dti_matrix(
     graph_snapshot,
     monkeypatch,
 ):
-    # CustomEddy only switches to the GPU command when nipype sees a GPU, so the
-    # rendered command would depend on the box (eddy_openmp on a GPU-less CI
-    # runner, eddy/eddy_cuda elsewhere). Pin a GPU so the CUDA scenario is the
-    # same everywhere; the non-CUDA scenarios never consult it. Likewise hide
-    # any eddy_cuda binary so the eddy/eddy_cuda choice is machine independent.
-    monkeypatch.setattr(
-        "swane.nipype_pipeline.interfaces.fsl.CustomEddy.gpu_count", lambda: 1
-    )
-    monkeypatch.setattr(
-        "swane.nipype_pipeline.interfaces.fsl.CustomEddy.which", lambda name: None
-    )
+    _pin_gpu(monkeypatch, scenario)
     cuda, old_eddy, tractography = SCENARIOS[scenario]
     section = subject_config[DataInputList.DTI]
     section["cuda"] = _bool(cuda)
@@ -98,6 +117,50 @@ def test_dti_matrix(
         config=config_echo,
         title="dti_preproc / %s" % scenario,
     )
+
+
+def test_dti_metal_nodes_fit_one_gpu_slot(
+    subject_config, global_config, make_input_dir, monkeypatch
+):
+    """Nipype wants a GPU slot for each thread of a GPU node and aborts the whole
+    workflow when a node exceeds max_subj_gpu (1 by default): the Metal nodes
+    have one thread, and eddy_metal is told so (by itself it takes every core).
+    """
+    _pin_gpu(monkeypatch, "new_eddy_metal")
+    section = subject_config[DataInputList.DTI]
+    section["cuda"] = "true"
+    section["old_eddy_correct"] = "false"
+    section["tractography"] = "true"
+    wf = dti_preproc_workflow(
+        "dti",
+        dti_dir=make_input_dir(),
+        config=section,
+        synth_config=global_config[GlobalPrefCategoryList.SYNTH],
+        max_cpu=MAX_CPU,
+    )
+
+    eddy = wf.get_node("dti_eddy")
+    assert eddy.interface._cmd == "eddy_metal"
+    assert eddy.inputs.args == "--nthr=1"
+    assert eddy.n_procs == 1
+    assert eddy.is_gpu_node()
+    bedpostx = wf.get_node("dti_bedpostx")
+    assert bedpostx.interface._cmd == "bedpostx_metal"
+    assert bedpostx.n_procs == 1
+    assert bedpostx.is_gpu_node()
+
+    plugin = MonitoredMultiProcPlugin(
+        plugin_args={
+            "n_procs": MAX_CPU,
+            "memory_gb": 16,
+            "n_gpu_procs": 1,
+            "queue": Queue(),
+        }
+    )
+    try:
+        plugin._prerun_check(wf._graph)  # must not raise
+    finally:
+        plugin.pool.shutdown(wait=False, cancel_futures=True)
 
 
 def test_dti_matrix_test_run(

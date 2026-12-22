@@ -208,7 +208,11 @@ jobs:
     runs-on: ${{ inputs.os }}
     timeout-minutes: 120
     outputs:
+      # jobs: job name -> the passes it runs (plan.ci_jobs); passes: the job
+      # names; expected: every pass that must leave a result.
+      jobs: ${{ steps.plan.outputs.jobs }}
       passes: ${{ steps.plan.outputs.passes }}
+      expected: ${{ steps.plan.outputs.expected }}
       slicer_passes: ${{ steps.plan.outputs.slicer_passes }}
     env:
       # Space-free paths (SWANe rejects subject folders with blank spaces).
@@ -259,6 +263,10 @@ jobs:
           cat "$FSLDIR/etc/fslversion"
           which bet flirt fnirt eddy_cpu dtifit bedpostx probtrackx2 melodic
           python -c "from swane.utils.DependencyManager import DependencyManager as D; d = D.check_fsl(); print(d.state, d.label); assert d.state.name == 'DETECTED'"
+      # So the capability probe offers the GPU pass instead of dropping it.
+      - name: Install the FSL Metal tools
+        if: ${{ runner.os == 'macOS' }}
+        uses: ./.github/actions/install-fsl-metal
       # So the capability probe offers the Slicer passes instead of dropping
       # them; their runners install Slicer again (installer cached).
       - name: Install Slicer
@@ -314,7 +322,14 @@ jobs:
             # stdout carries only the JSON list; probe chatter goes to stderr
             passes=$(python -m swane.tests.prerelease --list-json --cores "$SWP_CORES" --ram "$SWP_RAM" | tr -d '\r')
           fi
-          echo "passes=$passes" >> "$GITHUB_OUTPUT"
+          PASSES="$passes" python -c "
+          import json, os
+          from swane.tests.prerelease.plan import ci_jobs
+          jobs = ci_jobs(json.loads(os.environ['PASSES']))
+          print('jobs=' + json.dumps(jobs))
+          print('passes=' + json.dumps(list(jobs)))
+          print('expected=' + json.dumps(' '.join(jobs.values()).split()))
+          " | tr -d '\r' | tee -a "$GITHUB_OUTPUT"
           slicer_passes=$(python -c "import json; from swane.tests.prerelease.plan import passes_needing; print(json.dumps(passes_needing('slicer')))" | tr -d '\r')
           echo "slicer_passes=$slicer_passes" >> "$GITHUB_OUTPUT"
       - if: always()
@@ -384,6 +399,10 @@ jobs:
           cat "$FSLDIR/etc/fslversion"
           which bet flirt fnirt eddy_cpu dtifit bedpostx probtrackx2 melodic
           python -c "from swane.utils.DependencyManager import DependencyManager as D; d = D.check_fsl(); print(d.state, d.label); assert d.state.name == 'DETECTED'"
+      # Only the GPU pass: the others must run without a GPU, as on Ubuntu.
+      - name: Install the FSL Metal tools
+        if: ${{ runner.os == 'macOS' && matrix.pass == 'dti_tractography_gpu' }}
+        uses: ./.github/actions/install-fsl-metal
       # Only the passes gated on Slicer (plan.passes_needing) pay for it.
       - name: Install Slicer
         if: ${{ contains(fromJSON(needs.prerelease-plan.outputs.slicer_passes), matrix.pass) }}
@@ -423,7 +442,7 @@ jobs:
       - name: Run pass
         shell: bash
         run: >
-          python -m swane.tests.prerelease --only ${{ matrix.pass }}
+          python -m swane.tests.prerelease --only ${{ fromJSON(needs.prerelease-plan.outputs.jobs)[matrix.pass] }}
           --cores "$SWP_CORES" --ram "$SWP_RAM" --work-dir "$SWP_WORK_DIR" --timeout 5
       # Reports and logs only: never dicom/, the phantom or result volumes.
       # Per-pass layout: <work dir>/<pass>/{pass_result.json,log/}; crash files
@@ -460,7 +479,7 @@ jobs:
       - name: Merge pass results
         shell: bash
         env:
-          EXPECTED_PASSES: ${{ needs.prerelease-plan.outputs.passes }}
+          EXPECTED_PASSES: ${{ needs.prerelease-plan.outputs.expected }}
         run: |
           set +e
           python swane/tests/prerelease/ci_summary.py artifacts \

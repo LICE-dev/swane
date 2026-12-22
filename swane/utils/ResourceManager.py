@@ -1,6 +1,7 @@
 from math import ceil, floor
 from psutil import virtual_memory, cpu_count
-from swane.utils.platform_and_tools_utils import get_os_type
+from swane.utils.fsl_metal import is_fsl_metal
+from swane.utils.platform_and_tools_utils import get_os_type, is_apple_silicon
 
 
 class ResourceManager:
@@ -177,6 +178,27 @@ class ResourceManager:
         from nipype.utils.gpu_count import gpu_count
 
         return gpu_count() > 0
+
+    @staticmethod
+    def is_metal() -> bool:
+        """
+        GPU steps run with the fsl-metal tools: they are installed and there is
+        no NVIDIA GPU, which always comes first.
+        """
+        return not ResourceManager.is_cuda() and is_fsl_metal()
+
+    @staticmethod
+    def is_gpu_supported() -> bool:
+        """
+        This computer has a GPU the GPU preference can be enabled for, whether
+        or not the tools that use it are installed (see is_gpu_usable).
+        """
+        return ResourceManager.is_cuda() or is_apple_silicon()
+
+    @staticmethod
+    def is_gpu_usable() -> bool:
+        """GPU steps can run on the GPU, with CUDA or with fsl-metal."""
+        return ResourceManager.is_cuda() or is_fsl_metal()
 
     @staticmethod
     def get_min_cpu():

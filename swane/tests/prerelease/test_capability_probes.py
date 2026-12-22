@@ -1,5 +1,10 @@
-"""Unit tests for the xtract/tractography capability probes."""
+"""Unit tests for the xtract/tractography/GPU capability probes."""
 
+import os
+
+import pytest
+
+from swane.tests.helpers.fsl_metal_env import fake_metal_mac
 from swane.tests.prerelease import capabilities as caps_mod
 from swane.tests.prerelease.capabilities import Capabilities
 
@@ -79,3 +84,16 @@ def test_phantom_anatomy_probe_will_download(monkeypatch):
 
 def test_phantom_anatomy_is_blocking():
     assert "phantom_anatomy" in caps_mod.BLOCKING
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stubs are POSIX executables")
+@pytest.mark.parametrize(
+    "fsl, expected", [({}, True), ({"tools": ()}, False)], ids=["metal", "no_tools"]
+)
+def test_the_gpu_capability_includes_the_fsl_metal_tools(
+    monkeypatch, tmp_path, fsl, expected
+):
+    fake_metal_mac(monkeypatch, tmp_path, **fsl)
+    caps = _caps()
+    caps_mod._probe_gpu(caps)
+    assert caps.has("cuda") is expected

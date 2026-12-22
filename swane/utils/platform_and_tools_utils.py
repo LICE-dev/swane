@@ -49,3 +49,11 @@ def is_linux() -> bool:
     Check if the operating system is Linux.
     """
     return get_os_type() == "linux"
+
+
+def is_apple_silicon() -> bool:
+    """
+    Check if this is a native process on an Apple Silicon Mac. An x86_64 Python
+    running under Rosetta is not: it reports the x86_64 architecture.
+    """
+    return is_mac() and platform.machine() == "arm64"

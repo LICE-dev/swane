@@ -220,7 +220,7 @@ AXES = (
         # need FSL and only the passes running that chain pin it (see
         # unread_axes): on an FSL-free host the axis is reported unreachable
         # rather than claimed by a pass whose engines never look at it.
-        # cuda=true also needs a GPU; "cuda" is listed first so a GPU-less FSL
+        # cuda=true also needs a GPU (CUDA or fsl-metal); "cuda" is listed first so a GPU-less FSL
         # host keeps reporting the missing GPU. Unpinned passes ride the config
         # default (false), which nothing outside that chain reads.
         gates={"false": "fsl", "true": ("cuda", "fsl")},
@@ -822,7 +822,7 @@ PASSES = (
     ),
     # The GPU counterpart: same chain with cuda=true. It requires a usable GPU
     # (see _PASS_REQUIREMENTS), so on a GPU-less host it is skipped and the CPU
-    # baseline above is the only tractography pass; on a CUDA host both run and
+    # baseline above is the only tractography pass; on a CUDA or fsl-metal host both run and
     # the GPU and CPU paths of eddy/BEDPOSTX/ProbTrackX are both exercised.
     PassSpec(
         name="dti_tractography_gpu",
@@ -1271,6 +1271,20 @@ def passes_needing(capability: str) -> list:
         for spec in PASSES
         if capability in _PASS_REQUIREMENTS.get(spec.name, ())
     ]
+
+
+def ci_jobs(names) -> dict:
+    """The CI jobs for the passes ``names``: job name -> passes it runs.
+
+    One job for each pass, but the CPU/GPU comparison (``__main__``) needs both
+    tractography passes in one run: the GPU job runs the CPU one too, which
+    then has no job of its own.
+    """
+    jobs = {name: name for name in names}
+    if "dti_tractography_gpu" in jobs:
+        jobs.pop("dti_tractography", None)
+        jobs["dti_tractography_gpu"] = "dti_tractography dti_tractography_gpu"
+    return jobs
 
 
 # --------------------------------------------------------------------------- #

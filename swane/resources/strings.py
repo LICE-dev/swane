@@ -573,6 +573,7 @@ node_names["EddyCorrect"] = "eddy current correction (old)"
 node_names["Eddy"] = "eddy current correction"
 node_names["GenEddyFiles"] = "eddy current correction preparation"
 node_names["BEDPOSTX5"] = "diffusion bayesian estimation"
+node_names["CustomBEDPOSTX5"] = node_names["BEDPOSTX5"]
 node_names["RandomSeedGenerator"] = "random seeds generation"
 node_names["ProbTrackX2"] = "probabilistic tractography"
 node_names["SumMultiTracks"] = "Parallel tractography merging"

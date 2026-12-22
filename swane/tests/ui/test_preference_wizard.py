@@ -109,6 +109,20 @@ class TestPreferenceWizard:
         assert isinstance(wizard.user_prefs, UserPreferences)
         assert wizard._stack.count() >= 5
 
+    @pytest.mark.parametrize("usable", [True, False])
+    def test_gpu_page_only_when_the_gpu_can_be_used(
+        self, qtbot, global_config, dependency_manager, monkeypatch, usable
+    ):
+        """An Apple Silicon Mac without fsl-metal is supported but not usable:
+        there is nothing to choose yet."""
+        monkeypatch.setattr(ResourceManager, "is_gpu_supported", lambda: True)
+        monkeypatch.setattr(ResourceManager, "is_gpu_usable", lambda: usable)
+        wizard = PreferenceWizardWindow(global_config, dependency_manager)
+        qtbot.addWidget(wizard)
+        assert hasattr(wizard, "_gpu_group") is usable
+        assert wizard.user_prefs.use_gpu_acceleration is usable
+        assert wizard._build_plan(resources(16)).cuda is usable
+
     def test_navigation_next_then_back(self, qtbot, global_config, dependency_manager):
         wizard = PreferenceWizardWindow(global_config, dependency_manager)
         qtbot.addWidget(wizard)
