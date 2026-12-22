@@ -33,11 +33,6 @@ from nipype.utils.ram_estimator import RamEstimator
 # consumed by _negotiate_ram; a node's estimator may provide its own override.
 
 
-#: A GPU node is one GPU process whatever its threads: eddy_metal also runs CPU
-#: stages on several cores. The CUDA nodes have one thread.
-GPU_SLOTS_PER_NODE = 1
-
-
 # -*- DISCLAIMER: this class extends a Nipype class (nipype.pipeline.plugins.multiproc.MultiProcPlugin)  -*-
 class MonitoredMultiProcPlugin(MultiProcPlugin):
     """
@@ -82,13 +77,7 @@ class MonitoredMultiProcPlugin(MultiProcPlugin):
     def _prerun_check(self, graph):
         """Check if any node exceeds the available resources"""
         # This method implements signaling for insufficient resources error
-        n_gpu_procs = self.n_gpu_procs
         try:
-            if n_gpu_procs >= GPU_SLOTS_PER_NODE:
-                # Nipype wants a GPU slot for each thread of a GPU node. Here a
-                # node takes one slot, so any GPU node fits: its threads are
-                # checked against the processors only.
-                self.n_gpu_procs = max(n_gpu_procs, self.processors)
             super(MonitoredMultiProcPlugin, self)._prerun_check(graph)
         except RuntimeError:
             self.queue.put(
@@ -97,18 +86,6 @@ class MonitoredMultiProcPlugin(MultiProcPlugin):
                 )
             )
             raise RuntimeError("Insufficient resources available for job")
-        finally:
-            self.n_gpu_procs = n_gpu_procs
-
-    def _check_resources(self, running_tasks):
-        """
-        Free memory, processors and GPU slots, with one slot for each running
-        GPU node (Nipype counts its threads instead).
-        """
-        free_memory_gb, free_processors, _ = super()._check_resources(running_tasks)
-        gpu_nodes = sum(self.procs[jobid].is_gpu_node() for _, jobid in running_tasks)
-        free_gpu_slots = max(0, self.n_gpu_procs - gpu_nodes * GPU_SLOTS_PER_NODE)
-        return free_memory_gb, free_processors, free_gpu_slots
 
     def _report_crash(self, node, result=None):
         # This class implements signaling for generic node error.
@@ -652,7 +629,7 @@ class MonitoredMultiProcPlugin(MultiProcPlugin):
             # Check requirements of this job
             next_job_gb = min(self.procs[jobid].mem_gb_runtime, self.memory_gb)
             next_job_th = min(self.procs[jobid].n_procs, self.processors)
-            next_job_gpu_th = min(GPU_SLOTS_PER_NODE, self.n_gpu_procs)
+            next_job_gpu_th = min(self.procs[jobid].n_procs, self.n_gpu_procs)
 
             is_gpu_node = self.procs[jobid].is_gpu_node()
 

@@ -18,7 +18,6 @@ spinning up nipype's real process pools or building an actual workflow.
 """
 
 import os
-import time
 from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 from multiprocessing import Queue
@@ -144,72 +143,6 @@ class TestPrerunCheckSignalsInsufficientResources:
         plugin._prerun_check(graph)  # must not raise
 
         assert queue.empty()
-
-    def test_a_gpu_node_with_several_threads_takes_one_gpu_slot(self, make_plugin):
-        """eddy_metal: one GPU process that also runs multi-threaded CPU stages."""
-        plugin, queue = make_plugin(n_gpu_procs=1)
-        graph = _FakeGraph([_FakeNode(n_procs=4, gpu=True)])
-
-        plugin._prerun_check(graph)  # must not raise
-
-        assert plugin.n_gpu_procs == 1
-        with pytest.raises(Empty):
-            queue.get(timeout=0.5)
-
-    def test_threads_of_a_gpu_node_stay_within_the_cores(self, make_plugin):
-        plugin, _ = make_plugin(n_procs=2, n_gpu_procs=1)
-        with pytest.raises(RuntimeError):
-            plugin._prerun_check(_FakeGraph([_FakeNode(n_procs=4, gpu=True)]))
-
-
-class _GpuStepInputSpec(BaseInterfaceInputSpec):
-    use_gpu = traits.Bool(True, usedefault=True)
-    log_file = traits.Str(mandatory=True)
-
-
-class _GpuStep(BaseInterface):
-    """Logs when it starts and ends."""
-
-    input_spec = _GpuStepInputSpec
-    output_spec = TraitedSpec
-
-    def _run_interface(self, runtime):
-        with open(self.inputs.log_file, "w") as log:
-            start = time.time()
-            time.sleep(1)
-            log.write("%f %f" % (start, time.time()))
-        return runtime
-
-    def _list_outputs(self):
-        return {}
-
-
-@pytest.mark.parametrize("n_gpu_procs, overlap", [(1, False), (2, True)])
-def test_gpu_limit_counts_nodes_not_threads(tmp_path, n_gpu_procs, overlap):
-    """Two GPU nodes of 2 threads each on 4 cores: the GPU limit alone decides
-    whether they run together."""
-    workflow = Workflow("gpu_slots", base_dir=str(tmp_path))
-    workflow.config["execution"]["poll_sleep_duration"] = "0.05"
-    logs = []
-    for name in ("first", "second"):
-        logs.append(tmp_path / (name + ".log"))
-        workflow.add_nodes(
-            [Node(_GpuStep(log_file=str(logs[-1])), name=name, n_procs=2, mem_gb=0.1)]
-        )
-
-    workflow.run(
-        plugin=MonitoredMultiProcPlugin(
-            plugin_args={
-                "n_procs": 4,
-                "memory_gb": 2.0,
-                "n_gpu_procs": n_gpu_procs,
-                "queue": Queue(),
-            }
-        )
-    )
-
-    runs = sorted(tuple(map(float, log.read_text().split())) for log in logs)
-    assert (runs[1][0] < runs[0][1]) is overlap
 
 
 def _register_task(plugin, taskid, node_name):
